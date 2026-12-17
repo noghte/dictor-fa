@@ -22,6 +22,6 @@ fn gunzip(compressed: &[u8], label: &str) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(compressed.len().saturating_mul(2));
     decoder
         .read_to_end(&mut out)
-        .map_err(|e| format!("Ошибка распаковки встроенной модели {label}: {e}"))?;
+        .map_err(|e| format!("خطا در باز کردن مدل داخلی {label}: {e}"))?;
     Ok(out)
 }

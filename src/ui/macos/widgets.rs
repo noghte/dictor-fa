@@ -9,7 +9,7 @@ use objc2_app_kit::{
     NSEvent, NSFont, NSFontAttributeName, NSFontWeightMedium, NSFontWeightRegular,
     NSFontWeightSemibold, NSForegroundColorAttributeName, NSLineBreakMode, NSMutableParagraphStyle,
     NSParagraphStyleAttributeName, NSPasteboard, NSPasteboardTypeFileURL, NSStringDrawing,
-    NSTextAlignment, NSTextField, NSTrackingArea, NSTrackingAreaOptions, NSURLNSPasteboardSupport,
+    NSScrollView, NSTextAlignment, NSTextField, NSWritingDirection, NSTrackingArea, NSTrackingAreaOptions, NSURLNSPasteboardSupport,
     NSView, NSWindow,
 };
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
@@ -43,6 +43,19 @@ pub enum MacIconKind {
 
 pub fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     CGRect::new(CGPoint::new(x, y), CGSize::new(w, h))
+}
+
+/// Mirrors a left-to-right layout so that it reads right to left.
+pub fn mirror_subviews(view: &NSView) {
+    let width = view.bounds().size.width;
+    for child in view.subviews() {
+        let mut frame = child.frame();
+        frame.origin.x = width - frame.origin.x - frame.size.width;
+        child.setFrame(frame);
+        if child.downcast_ref::<NSScrollView>().is_none() {
+            mirror_subviews(&child);
+        }
+    }
 }
 
 pub fn ns_color(c: Rgba) -> Retained<NSColor> {
@@ -113,6 +126,7 @@ fn draw_aligned_text(
 ) {
     let para = NSMutableParagraphStyle::new();
     para.setAlignment(align);
+    para.setBaseWritingDirection(NSWritingDirection::RightToLeft);
     if truncate {
         para.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     }
@@ -260,7 +274,7 @@ define_class!(
                     cb(Ok(paths.into_iter().next().unwrap()));
                     true
                 } else {
-                    cb(Err("Перетащите один аудиофайл.".into()));
+                    cb(Err("فقط یک فایل صوتی بکشید.".into()));
                     false
                 }
             } else {
@@ -368,7 +382,7 @@ define_class!(
             stroke.setStroke();
             path.stroke();
 
-            draw_mac_icon(MacIconKind::AudioFile, 26.0, b.size.height * 0.5, 20.0, palette.accent);
+            draw_mac_icon(MacIconKind::AudioFile, b.size.width - 26.0, b.size.height * 0.5, 20.0, palette.accent);
         }
     }
 );
@@ -514,6 +528,8 @@ pub struct ButtonViewIvars {
     hovered: Cell<bool>,
     pressed: Cell<bool>,
     on_click: VoidCallback,
+    on_hold: RefCell<Option<BoolCallback>>,
+    holding: Cell<bool>,
 }
 
 define_class!(
@@ -556,12 +572,23 @@ define_class!(
             }
             self.ivars().pressed.set(true);
             self.setNeedsDisplay(true);
+            if let Some(on_hold) = self.ivars().on_hold.borrow().as_ref() {
+                self.ivars().holding.set(true);
+                on_hold(true);
+            }
         }
 
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
             let was_pressed = self.ivars().pressed.replace(false);
             self.setNeedsDisplay(true);
+            // Releasing ends a hold even if the pointer has left the button.
+            if self.ivars().holding.replace(false) {
+                if let Some(on_hold) = self.ivars().on_hold.borrow().as_ref() {
+                    on_hold(false);
+                }
+                return;
+            }
             if !was_pressed || !self.ivars().enabled.get() {
                 return;
             }
@@ -657,8 +684,8 @@ define_class!(
             let fg_ns = ns_color(fg);
             let title = self.ivars().title.borrow();
             if let Some(icon) = self.ivars().icon.get() {
-                draw_mac_icon(icon, 16.0, b.size.height * 0.5, 13.0, fg);
-                let tr = rect(24.0, 0.0, (b.size.width - 30.0).max(20.0), b.size.height);
+                draw_mac_icon(icon, b.size.width - 16.0, b.size.height * 0.5, 13.0, fg);
+                let tr = rect(6.0, 0.0, (b.size.width - 30.0).max(20.0), b.size.height);
                 draw_aligned_text(&title, tr, &font, &fg_ns, NSTextAlignment::Center, true);
             } else {
                 draw_aligned_text(&title, b, &font, &fg_ns, NSTextAlignment::Center, true);
@@ -684,10 +711,16 @@ impl DictorButtonView {
             hovered: Cell::new(false),
             pressed: Cell::new(false),
             on_click,
+            on_hold: RefCell::new(None),
+            holding: Cell::new(false),
         });
         let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
         install_hover_tracking(&view);
         view
+    }
+
+    pub fn set_hold_handler(&self, on_hold: Box<dyn Fn(bool)>) {
+        *self.ivars().on_hold.borrow_mut() = Some(on_hold);
     }
 
     pub fn set_title(&self, title: &str) {
@@ -770,14 +803,14 @@ define_class!(
             path.stroke();
 
             let cy = b.size.height * 0.5;
-            draw_mac_icon(MacIconKind::Mic, 16.0, cy, 13.0, palette.accent);
+            draw_mac_icon(MacIconKind::Mic, b.size.width - 16.0, cy, 13.0, palette.accent);
 
             let font = unsafe { NSFont::systemFontOfSize_weight(13.0, NSFontWeightRegular) };
             let tr = rect(28.0, 0.0, (b.size.width - 54.0).max(40.0), b.size.height);
             let title = self.ivars().title.borrow();
-            draw_aligned_text(&title, tr, &font, &ns_color(palette.text_primary), NSTextAlignment::Left, true);
+            draw_aligned_text(&title, tr, &font, &ns_color(palette.text_primary), NSTextAlignment::Right, true);
 
-            draw_mac_icon(MacIconKind::ChevronDown, b.size.width - 15.0, cy, 10.0, palette.text_secondary);
+            draw_mac_icon(MacIconKind::ChevronDown, 15.0, cy, 10.0, palette.text_secondary);
         }
     }
 );
@@ -839,7 +872,7 @@ define_class!(
                 ns_color(palette.accent.with_alpha(0.75)).setStroke();
                 pill.setLineWidth(1.0);
                 pill.stroke();
-                draw_aligned_text("Нажмите клавиши…", pill_rect, &font, &ns_color(palette.accent), NSTextAlignment::Center, false);
+                draw_aligned_text("کلیدها را بزنید…", pill_rect, &font, &ns_color(palette.accent), NSTextAlignment::Center, false);
                 return;
             }
 
@@ -852,12 +885,12 @@ define_class!(
                 if x + cap_w > b.size.width {
                     break;
                 }
-                let shadow_rect = rect(x, y + 1.5, cap_w, h);
+                let shadow_rect = rect(b.size.width - x - cap_w, y + 1.5, cap_w, h);
                 let shadow = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(shadow_rect, 6.0, 6.0);
                 ns_color(palette.border_strong.with_alpha(0.45)).setFill();
                 shadow.fill();
 
-                let cap_rect = rect(x, y, cap_w, h);
+                let cap_rect = rect(b.size.width - x - cap_w, y, cap_w, h);
                 let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(cap_rect, 6.0, 6.0);
                 ns_color(palette.subtle_bg).setFill();
                 path.fill();
@@ -868,7 +901,7 @@ define_class!(
                 draw_aligned_text(cap, cap_rect, &font, &ns_color(palette.text_primary), NSTextAlignment::Center, false);
                 x += cap_w;
                 if idx + 1 < caps.len() && x + 12.0 < b.size.width {
-                    let plus_rect = rect(x, y, 12.0, h);
+                    let plus_rect = rect(b.size.width - x - 12.0, y, 12.0, h);
                     draw_aligned_text("+", plus_rect, &font, &ns_color(palette.text_muted), NSTextAlignment::Center, false);
                     x += 12.0;
                 }
@@ -938,7 +971,8 @@ define_class!(
             let b = self.bounds();
             let count = self.ivars().labels.len();
             let seg_w = (b.size.width - 6.0).max(1.0) / count as f64;
-            let idx = (((pt.x - 3.0) / seg_w).floor() as isize).clamp(0, count as isize - 1) as usize;
+            let visual = (((pt.x - 3.0) / seg_w).floor() as isize).clamp(0, count as isize - 1) as usize;
+            let idx = count - 1 - visual;
             if idx != self.ivars().selected.get() {
                 self.ivars().selected.set(idx);
                 self.setNeedsDisplay(true);
@@ -970,7 +1004,7 @@ define_class!(
             let font = unsafe { NSFont::systemFontOfSize_weight(12.5, NSFontWeightMedium) };
 
             for (idx, label) in self.ivars().labels.iter().enumerate() {
-                let seg_rect = rect(3.0 + idx as f64 * seg_w, 3.0, seg_w, seg_h);
+                let seg_rect = rect(3.0 + (count - 1 - idx) as f64 * seg_w, 3.0, seg_w, seg_h);
                 if idx == selected {
                     let pill = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(seg_rect, 6.0, 6.0);
                     let fill_col = if disabled {
@@ -1103,7 +1137,7 @@ define_class!(
             track.stroke();
 
             let knob_d = (b.size.height - 6.0).max(8.0);
-            let kx = if on { b.size.width - 3.0 - knob_d } else { 3.0 };
+            let kx = if on { 3.0 } else { b.size.width - 3.0 - knob_d };
             let knob_rect = rect(kx, 3.0, knob_d, knob_d);
             let knob = NSBezierPath::bezierPathWithOvalInRect(knob_rect);
             let knob_col = if on { palette.accent_fg } else { palette.card_bg };
@@ -1174,7 +1208,7 @@ define_class!(
                 let inner_h = (b.size.height - 4.0).max(2.0);
                 let max_w = (b.size.width - 4.0).max(inner_h);
                 let fill_w = (max_w * (lvl as f64)).max(inner_h).min(max_w);
-                let fill_rect = rect(2.0, 2.0, fill_w, inner_h);
+                let fill_rect = rect(b.size.width - 2.0 - fill_w, 2.0, fill_w, inner_h);
                 let fill = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
                     fill_rect,
                     inner_h * 0.5,
@@ -1235,7 +1269,7 @@ define_class!(
             let pct = (self.ivars().percent.get().min(100) as f64) / 100.0;
             if pct > 0.01 {
                 let w = (b.size.width * pct).max(b.size.height).min(b.size.width);
-                let fill_rect = rect(0.0, 0.0, w, b.size.height);
+                let fill_rect = rect(b.size.width - w, 0.0, w, b.size.height);
                 let fill = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(fill_rect, r, r);
                 ns_color(palette.accent).setFill();
                 fill.fill();
@@ -1294,6 +1328,8 @@ pub fn add_label(
     };
     field.setFrame(frame);
     field.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+    field.setAlignment(NSTextAlignment::Right);
+    field.setBaseWritingDirection(NSWritingDirection::RightToLeft);
     parent.addSubview(&field);
     field
 }

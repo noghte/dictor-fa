@@ -7,7 +7,7 @@ use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSControlStateValueOff, NSControlStateValueOn, NSImage, NSMenu, NSMenuDelegate, NSMenuItem,
-    NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+    NSStatusBar, NSStatusItem, NSUserInterfaceLayoutDirection, NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 
@@ -23,6 +23,8 @@ const CMD_OPEN_RECORDINGS: isize = 1004;
 const CMD_RECOVER_RECORDING: isize = 1005;
 const CMD_IMPORT_AUDIO: isize = 1006;
 const CMD_TRIGGER_UPDATE: isize = 1007;
+const CMD_PILL_TEST: isize = 1008;
+const CMD_ABOUT: isize = 1009;
 const CMD_HISTORY_BASE: isize = 2000;
 
 pub enum TrayAction {
@@ -33,6 +35,8 @@ pub enum TrayAction {
     RecoverRecording,
     ImportAudio,
     TriggerUpdate,
+    ShowPillTest,
+    About,
     Exit,
 }
 
@@ -77,6 +81,8 @@ define_class!(
                 CMD_RECOVER_RECORDING => Some(TrayAction::RecoverRecording),
                 CMD_TOGGLE_PAUSE => Some(TrayAction::TogglePause),
                 CMD_EXIT => Some(TrayAction::Exit),
+                CMD_PILL_TEST => Some(TrayAction::ShowPillTest),
+                CMD_ABOUT => Some(TrayAction::About),
                 t if t >= CMD_HISTORY_BASE => {
                     let idx = (t - CMD_HISTORY_BASE) as usize;
                     if let Some(item) = shared.history.get(idx) {
@@ -150,6 +156,7 @@ fn rebuild_menu(
     mtm: MainThreadMarker,
 ) {
     menu.removeAllItems();
+    menu.setUserInterfaceLayoutDirection(NSUserInterfaceLayoutDirection::RightToLeft);
 
     if let Some(update_label) = shared.update_status.tray_menu_label() {
         add_item(
@@ -166,7 +173,7 @@ fn rebuild_menu(
 
     add_item(
         menu,
-        "Настройки…",
+        "تنظیمات…",
         CMD_OPEN_SETTINGS,
         target,
         true,
@@ -175,7 +182,7 @@ fn rebuild_menu(
     );
     add_item(
         menu,
-        "Распознать аудиофайл…",
+        "رونویسی فایل صوتی…",
         CMD_IMPORT_AUDIO,
         target,
         true,
@@ -183,7 +190,7 @@ fn rebuild_menu(
         mtm,
     );
 
-    let sub_title = NSString::from_str("Последние фразы (копировать)");
+    let sub_title = NSString::from_str("عبارت‌های اخیر (برای کپی)");
     let empty = NSString::from_str("");
     let history_root = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -195,8 +202,9 @@ fn rebuild_menu(
     };
     let sub_menu = NSMenu::new(mtm);
     sub_menu.setAutoenablesItems(false);
+    sub_menu.setUserInterfaceLayoutDirection(NSUserInterfaceLayoutDirection::RightToLeft);
     if shared.history.is_empty() {
-        let placeholder_title = NSString::from_str("(Пока пусто)");
+        let placeholder_title = NSString::from_str("(هنوز خالی است)");
         let placeholder = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
                 NSMenuItem::alloc(mtm),
@@ -226,7 +234,7 @@ fn rebuild_menu(
 
     add_item(
         menu,
-        "Открыть папку записей",
+        "باز کردن پوشهٔ ضبط‌ها",
         CMD_OPEN_RECORDINGS,
         target,
         true,
@@ -235,7 +243,7 @@ fn rebuild_menu(
     );
     add_item(
         menu,
-        "Распознать последнюю незавершённую запись",
+        "رونویسی آخرین ضبط ناتمام",
         CMD_RECOVER_RECORDING,
         target,
         true,
@@ -244,7 +252,7 @@ fn rebuild_menu(
     );
     add_item(
         menu,
-        "Пауза перехвата",
+        "توقف موقت کلید میانبر",
         CMD_TOGGLE_PAUSE,
         target,
         true,
@@ -252,7 +260,9 @@ fn rebuild_menu(
         mtm,
     );
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    add_item(menu, "Выход", CMD_EXIT, target, true, false, mtm);
+    add_item(menu, "آزمایش نشانگر شناور", CMD_PILL_TEST, target, true, false, mtm);
+    add_item(menu, "دربارهٔ دیکتور", CMD_ABOUT, target, true, false, mtm);
+    add_item(menu, "خروج", CMD_EXIT, target, true, false, mtm);
 }
 
 pub struct TrayController {
@@ -283,7 +293,7 @@ impl TrayController {
         let status_item = status_bar.statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = status_item.button(mtm) {
             button.setImage(Some(&icon_idle));
-            let tip = NSString::from_str("Диктор — Готов к диктовке");
+            let tip = NSString::from_str("دیکتور — آمادهٔ دیکته");
             button.setToolTip(Some(&tip));
         }
 
@@ -327,16 +337,16 @@ impl TrayController {
             IconState::Idle => {
                 if has_badge {
                     let tip = match self.shared.borrow().update_status.available_target() {
-                        Some(target) => format!("Диктор — Доступно обновление {}", target.tag),
-                        None => "Диктор — Обновление...".to_string(),
+                        Some(target) => format!("دیکتور — نسخهٔ جدید {}", target.tag),
+                        None => "دیکتور — در حال به‌روزرسانی…".to_string(),
                     };
                     (&self.icon_idle_update, tip)
                 } else {
-                    (&self.icon_idle, format!("Диктор — Нажмите {hotkey_label}"))
+                    (&self.icon_idle, format!("دیکتور — {hotkey_label} را بزنید"))
                 }
             }
-            IconState::Listening => (&self.icon_listening, "Диктор — Идёт запись...".to_string()),
-            IconState::Paused => (&self.icon_paused, "Диктор — Перехват на паузе".to_string()),
+            IconState::Listening => (&self.icon_listening, "دیکتور — در حال ضبط…".to_string()),
+            IconState::Paused => (&self.icon_paused, "دیکتور — متوقف".to_string()),
         };
         if let Some(button) = self.status_item.button(self.mtm) {
             button.setImage(Some(image));

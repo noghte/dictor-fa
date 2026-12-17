@@ -8,6 +8,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
+    NSTextAlignment, NSWritingDirection,
     NSApplication, NSBackingStoreType, NSBorderType, NSColor, NSFont, NSModalResponseOK,
     NSOpenPanel, NSSavePanel, NSScrollView, NSTextField, NSTextView, NSWindow, NSWindowDelegate,
     NSWindowStyleMask,
@@ -17,11 +18,12 @@ use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 
 use crate::storage::config::LanguageMode;
 use crate::ui::macos::widgets::{
+    mirror_subviews,
     DictorButtonView, DictorCardView, DictorDropView, DictorDropZoneView, DictorProgressView,
-    DictorSegmentedView, DictorTextBoxBgView, MacButtonStyle, MacIconKind, add_styled_label,
+    DictorTextBoxBgView, MacButtonStyle, MacIconKind, add_styled_label,
     current_palette, rect, style_window_chrome,
 };
-use crate::ui::theme::{ImportLayoutMetrics, language_segment_label};
+use crate::ui::theme::{ImportLayoutMetrics};
 
 pub enum ImportAction {
     Choose,
@@ -70,7 +72,6 @@ impl ImportTarget {
 pub struct ImportWindow {
     window: Retained<NSWindow>,
     _target: Retained<ImportTarget>,
-    seg_lang: Retained<DictorSegmentedView>,
     status_label: Retained<NSTextField>,
     progress_bar: Retained<DictorProgressView>,
     text_view: Retained<NSTextView>,
@@ -106,7 +107,7 @@ impl ImportWindow {
                 false,
             )
         };
-        window.setTitle(&NSString::from_str("Диктор — Распознавание файла"));
+        window.setTitle(&NSString::from_str("دیکتور — رونویسی فایل"));
         unsafe { window.setReleasedWhenClosed(false) };
         window.center();
         style_window_chrome(&window, &current_palette(mtm));
@@ -139,7 +140,7 @@ impl ImportWindow {
 
         add_styled_label(
             &drop_inner,
-            "Перетащите аудиофайл сюда или выберите на диске",
+            "فایل صوتی را اینجا بکشید",
             rect(48.0, 10.0, 326.0, 20.0),
             13.0,
             true,
@@ -149,7 +150,7 @@ impl ImportWindow {
         );
         add_styled_label(
             &drop_inner,
-            "Поддержка WAV, MP3, M4A, OGG, FLAC, OPUS, WEBM",
+            "فرمت‌ها: WAV، MP3، M4A، OGG، FLAC، OPUS، WEBM",
             rect(48.0, 31.0, 326.0, 18.0),
             11.5,
             false,
@@ -160,7 +161,7 @@ impl ImportWindow {
         let choose_tx = actions.clone();
         let choose_btn = DictorButtonView::new(
             rect(cw - 166.0, 14.0, 130.0, 32.0),
-            "Выбрать файл…",
+            "انتخاب فایل…",
             MacButtonStyle::Primary,
             None,
             Box::new(move || {
@@ -171,24 +172,10 @@ impl ImportWindow {
         );
         drop_inner.addSubview(&choose_btn);
 
-        add_styled_label(&card_top, "Язык", rect(12.0, 86.0, 48.0, 22.0), 13.0, false, true, false, mtm);
-        let lang_labels = LanguageMode::all()
-            .into_iter()
-            .map(|l| language_segment_label(l).to_string())
-            .collect();
-        let seg_lang = DictorSegmentedView::new(
-            rect(64.0, 82.0, 210.0, 30.0),
-            lang_labels,
-            0,
-            Box::new(|_| {}),
-            mtm,
-        );
-        card_top.addSubview(&seg_lang);
-
         let cancel_tx = actions.clone();
         let cancel_btn = DictorButtonView::new(
             rect(cw - 122.0, 82.0, 110.0, 30.0),
-            "Отменить",
+            "لغو",
             MacButtonStyle::Secondary,
             None,
             Box::new(move || {
@@ -203,7 +190,7 @@ impl ImportWindow {
         card_top.addSubview(&progress_bar);
         let status_label = add_styled_label(
             &card_top,
-            "Ожидает аудиофайл",
+            "در انتظار فایل صوتی",
             rect(12.0, 128.0, cw - 24.0, 18.0),
             11.5,
             false,
@@ -217,7 +204,7 @@ impl ImportWindow {
         content.addSubview(&card_bottom);
         add_styled_label(
             &card_bottom,
-            "РАСПОЗНАННЫЙ ТЕКСТ",
+            "متن رونویسی‌شده",
             rect(12.0, 10.0, 250.0, 16.0),
             11.0,
             true,
@@ -244,13 +231,15 @@ impl ImportWindow {
         text_view.setDrawsBackground(false);
         text_view.setTextColor(Some(&NSColor::labelColor()));
         text_view.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+        text_view.setAlignment(NSTextAlignment::Right);
+        text_view.setBaseWritingDirection(NSWritingDirection::RightToLeft);
         scroll.setDocumentView(Some(&text_view));
         text_bg.addSubview(&scroll);
 
         let copy_tx = actions.clone();
         let copy_btn = DictorButtonView::new(
             rect(cw - 286.0, 218.0, 126.0, 32.0),
-            "Копировать",
+            "کپی",
             MacButtonStyle::Secondary,
             Some(MacIconKind::Copy),
             Box::new(move || {
@@ -264,7 +253,7 @@ impl ImportWindow {
         let save_tx = actions;
         let save_btn = DictorButtonView::new(
             rect(cw - 152.0, 218.0, 140.0, 32.0),
-            "Сохранить TXT…",
+            "ذخیرهٔ متن…",
             MacButtonStyle::Primary,
             Some(MacIconKind::Save),
             Box::new(move || {
@@ -275,10 +264,11 @@ impl ImportWindow {
         );
         card_bottom.addSubview(&save_btn);
 
+        mirror_subviews(&content);
+
         let mut view = Self {
             window,
             _target: target,
-            seg_lang,
             status_label,
             progress_bar,
             text_view,
@@ -298,15 +288,8 @@ impl ImportWindow {
         self.window.isVisible()
     }
 
-    pub fn show(&self, language: LanguageMode) {
+    pub fn show(&self, _language: LanguageMode) {
         style_window_chrome(&self.window, &current_palette(self.mtm));
-        if !*self.busy.borrow() {
-            let index = LanguageMode::all()
-                .iter()
-                .position(|&mode| mode == language)
-                .unwrap_or(0);
-            self.seg_lang.set_selected(index);
-        }
         crate::ui::macos::sync_dock_visibility(true, self.mtm);
         self.window.makeKeyAndOrderFront(None);
         self.window.orderFrontRegardless();
@@ -314,18 +297,13 @@ impl ImportWindow {
     }
 
     pub fn language(&self) -> LanguageMode {
-        let index = self.seg_lang.selected();
-        LanguageMode::all()
-            .get(index)
-            .copied()
-            .unwrap_or(LanguageMode::Auto)
+        LanguageMode::Fa
     }
 
     pub fn set_busy(&mut self, busy: bool) {
         *self.busy.borrow_mut() = busy;
         let has_text = !self.text.borrow().is_empty();
         self.choose_btn.set_enabled(!busy);
-        self.seg_lang.set_disabled(busy);
         self.cancel_btn.set_enabled(busy);
         self.copy_btn.set_enabled(has_text);
         self.save_btn.set_enabled(has_text);
@@ -345,15 +323,15 @@ impl ImportWindow {
                 *self.text.borrow_mut() = text.clone();
                 self.text_view.setString(&NSString::from_str(&text));
                 self.progress(100);
-                self.report("Готово. Текст можно скопировать или сохранить.");
+                self.report("آماده است. می‌توانید متن را کپی یا ذخیره کنید.");
             }
             Ok(Some(_)) => {
                 self.progress(100);
-                self.report("Речь в файле не найдена.");
+                self.report("در این فایل گفتاری پیدا نشد.");
             }
             Ok(None) => {
                 self.progress(0);
-                self.report("Распознавание отменено.");
+                self.report("رونویسی لغو شد.");
             }
             Err(error) => {
                 self.progress(0);
@@ -391,7 +369,7 @@ impl ImportWindow {
             return Ok(false);
         }
         let panel = NSSavePanel::savePanel(self.mtm);
-        panel.setNameFieldStringValue(&NSString::from_str("Расшифровка.txt"));
+        panel.setNameFieldStringValue(&NSString::from_str("رونویسی.txt"));
         if panel.runModal() == NSModalResponseOK
             && let Some(url) = panel.URL()
             && let Some(path_ns) = url.path()
@@ -416,7 +394,7 @@ fn save_transcript(path: &Path, text: &str) -> Result<(), String> {
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
     {
-        return Err("Для результата выберите имя с расширением .txt.".into());
+        return Err("نامی با پسوند txt. انتخاب کنید.".into());
     }
     let mut file = OpenOptions::new()
         .write(true)
@@ -424,12 +402,12 @@ fn save_transcript(path: &Path, text: &str) -> Result<(), String> {
         .open(path)
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::AlreadyExists {
-                "Файл уже существует. Выберите другое имя для TXT.".into()
+                "این فایل وجود دارد. نام دیگری انتخاب کنید.".into()
             } else {
-                format!("Не удалось создать TXT: {error}")
+                format!("فایل متن ساخته نشد: {error}")
             }
         })?;
     file.write_all(text.as_bytes())
         .and_then(|()| file.sync_all())
-        .map_err(|error| format!("Не удалось записать TXT: {error}"))
+        .map_err(|error| format!("فایل متن نوشته نشد: {error}"))
 }

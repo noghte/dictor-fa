@@ -40,3 +40,8 @@ Thumbs.db
 .vscode/
 .idea/
 .agents/
+
+# Local build and troubleshooting files
+build.log
+diagnose.txt
+diagnose-mac.sh

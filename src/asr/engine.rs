@@ -62,7 +62,7 @@ impl AsrEngine {
             asr: &bytes.asr,
             vad: &bytes.vad,
         })
-        .map_err(|e| format!("Ошибка инициализации tinyasr: {e}"))?;
+        .map_err(|e| format!("موتور تشخیص گفتار آماده نشد: {e}"))?;
 
         let cpu_profile = AsrCpuProfile::detect();
         models.set_threads(cpu_profile.threads);

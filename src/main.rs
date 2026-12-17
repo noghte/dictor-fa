@@ -11,7 +11,7 @@ fn show_error_box(msg: &str) {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
     use windows::core::PCWSTR;
 
-    let title: Vec<u16> = "Dictor-FA — Error"
+    let title: Vec<u16> = "خطای دیکتور"
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
@@ -36,7 +36,7 @@ fn show_error_box(msg: &str) {
     if let Some(mtm) = MainThreadMarker::new() {
         let alert = NSAlert::new(mtm);
         alert.setAlertStyle(NSAlertStyle::Critical);
-        alert.setMessageText(&NSString::from_str("Dictor-FA — Error"));
+        alert.setMessageText(&NSString::from_str("خطای دیکتور"));
         alert.setInformativeText(&NSString::from_str(msg));
         alert.runModal();
     }

@@ -3,9 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>ru</string>
+	<string>fa</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>fa</string>
+	</array>
 	<key>CFBundleDisplayName</key>
-	<string>Диктор</string>
+	<string>دیکتور</string>
 	<key>CFBundleExecutable</key>
 	<string>dictor</string>
 	<key>CFBundleIconFile</key>
@@ -29,6 +33,6 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Диктору необходим доступ к микрофону для локального офлайн-распознавания речи.</string>
+	<string>دیکتور برای تبدیل گفتار شما به متن، روی همین مک و بدون اینترنت، به میکروفون نیاز دارد.</string>
 </dict>
 </plist>

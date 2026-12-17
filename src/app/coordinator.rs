@@ -183,7 +183,14 @@ impl AppCoordinator {
     fn init_storage() -> (UserConfig, HistoryStore, Option<PathBuf>, bool) {
         // Ensure the data dir exists before any load/save below (fresh machines).
         let _ = paths::ensure_app_data_dir();
-        let config = UserConfig::load_default_location();
+        #[allow(unused_mut)]
+        let mut config = UserConfig::load_default_location();
+        // The Mac build is Persian only, and this fork publishes no Mac updates.
+        #[cfg(target_os = "macos")]
+        {
+            config.language_mode = crate::storage::config::LanguageMode::Fa;
+            config.auto_check_updates = false;
+        }
         // Task §3: log the loaded binding so a silent mismatch (RCtrl vs
         // RCtrl+VK vs Ctrl+Win) is visible instead of a dead background trigger.
         log_event(
@@ -473,6 +480,8 @@ impl AppCoordinator {
             }
             TrayAction::ShowPillTest => self.show_pill_test(),
             TrayAction::About => {
+                #[cfg(target_os = "macos")]
+                crate::ui::macos::show_about(&self.config.hotkey.display_label());
                 #[cfg(target_os = "windows")]
                 {
                     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
@@ -553,7 +562,7 @@ impl AppCoordinator {
                 "audio",
                 "Hands-free capture reached the 15 minute limit",
             );
-            self.session_status = Some(OverlayPhase::Notice("15 minutes of recording saved.".into()));
+            self.session_status = Some(OverlayPhase::Notice("۱۵ دقیقه ضبط ذخیره شد.".into()));
             self.stop_capture(self.original_target(), false);
             chime::play_stop(self.config.sound_cues);
         }
@@ -665,7 +674,7 @@ impl AppCoordinator {
             );
             if self.box_session {
                 self.settings.set_dictate_status(&format!(
-                    "Recordings folder unavailable — using {}",
+                    "پوشهٔ ضبط‌ها در دسترس نیست؛ استفاده از {}",
                     folder.display()
                 ));
             }
@@ -764,7 +773,7 @@ impl AppCoordinator {
                 .as_ref()
                 .is_some_and(|recording| recording.has_audio())
             {
-                warning.push_str("  Captured audio saved in the recordings folder.");
+                warning.push_str(" صدای ضبط‌شده در پوشهٔ ضبط‌ها ذخیره شد.");
             }
             self.session_status = Some(OverlayPhase::Error(warning));
         }
@@ -807,13 +816,13 @@ impl AppCoordinator {
                 self.begin_asr(recording);
                 self.overlay_model.live_text.clear();
                 self.session_status = Some(OverlayPhase::Notice(
-                    "Recording transcribed. Text is in the recordings folder.".into(),
+                    "ضبط رونویسی شد. متن در پوشهٔ ضبط‌هاست.".into(),
                 ));
                 self.begin_finalization(None);
             }
-            Ok(None) => self.show_status(OverlayPhase::Notice("No unfinished recordings".into())),
+            Ok(None) => self.show_status(OverlayPhase::Notice("ضبط ناتمامی وجود ندارد".into())),
             Err(error) => self.show_status(OverlayPhase::Error(format!(
-                "Could not open saved recording: {error}"
+                "ضبط ذخیره‌شده باز نشد: {error}"
             ))),
         }
     }
@@ -849,7 +858,7 @@ impl AppCoordinator {
                     };
                     if result.0 as isize <= 32 {
                         self.show_status(OverlayPhase::Error(
-                            "Could not open recordings folder".into(),
+                            "پوشهٔ ضبط‌ها باز نشد".into(),
                         ));
                     }
                 }
@@ -857,7 +866,7 @@ impl AppCoordinator {
                 {
                     if std::process::Command::new("open").arg(&folder).spawn().is_err() {
                         self.show_status(OverlayPhase::Error(
-                            "Could not open recordings folder".into(),
+                            "پوشهٔ ضبط‌ها باز نشد".into(),
                         ));
                     }
                 }
@@ -904,7 +913,7 @@ impl AppCoordinator {
                 });
                 if !transcript_saved && !text.trim().is_empty() {
                     self.session_status = Some(OverlayPhase::Error(
-                        "Could not write TXT. The WAV can be re-transcribed.".into(),
+                        "فایل متن نوشته نشد. می‌توان فایل WAV را دوباره رونویسی کرد.".into(),
                     ));
                     log_event(
                         LogLevel::Error,
@@ -915,11 +924,11 @@ impl AppCoordinator {
                 if text.trim().is_empty() {
                     if matches!(self.session_status, Some(OverlayPhase::Notice(_))) {
                         self.session_status = Some(OverlayPhase::Notice(
-                            "No speech — try again".into(),
+                            "صدایی شنیده نشد؛ دوباره تلاش کنید".into(),
                         ));
                     }
                     if self.box_session {
-                        self.settings.set_dictate_status("No speech — try again");
+                        self.settings.set_dictate_status("صدایی شنیده نشد؛ دوباره تلاش کنید");
                     }
                     self.end_session();
                     return;
@@ -973,10 +982,10 @@ impl AppCoordinator {
             AsrUiEvent::Failed { session_id, error } if session_id == self.active_session_id => {
                 self.asr_failed = true;
                 if self.box_session {
-                    self.settings.set_dictate_status(&format!("Error: {error}"));
+                    self.settings.set_dictate_status(&format!("خطا: {error}"));
                 }
                 let status =
-                    OverlayPhase::Error(format!("{error}. Audio saved in the recordings folder."));
+                    OverlayPhase::Error(format!("{error}. صدا در پوشهٔ ضبط‌ها ذخیره شد."));
                 self.session_status = Some(status.clone());
                 if self.active_audio.is_none() {
                     self.end_session();
@@ -1005,7 +1014,7 @@ impl AppCoordinator {
             let fallback = if text.is_empty() {
                 error
             } else {
-                format!("Paste failed — Ctrl+C to copy: {text}")
+                format!("چسباندن انجام نشد. متن: {text}")
             };
             self.session_status = Some(OverlayPhase::Error(fallback));
         }
@@ -1092,7 +1101,7 @@ impl AppCoordinator {
 
                 if autostart_changed && let Err(error) = sync_autostart(self.config.autostart) {
                     self.show_status(OverlayPhase::Error(format!(
-                        "Could not configure autostart. {error}"
+                        "اجرای خودکار تنظیم نشد. {error}"
                     )));
                 }
                 if device_changed && self.mic_test_audio.is_some() {
@@ -1137,7 +1146,7 @@ impl AppCoordinator {
                 let text = self.settings.dictate_text();
                 if !text.trim().is_empty() {
                     match crate::clipboard::paste::copy_text_to_clipboard(&text) {
-                        Ok(()) => self.settings.set_dictate_status("Copied"),
+                        Ok(()) => self.settings.set_dictate_status("کپی شد"),
                         Err(error) => self.settings.set_dictate_status(&error),
                     }
                 }
@@ -1186,15 +1195,15 @@ impl AppCoordinator {
             ImportAction::Cancel => {
                 if let Some(flag) = &self.import_cancel {
                     flag.store(true, Ordering::Release);
-                    self.import.report("Cancelling recognition...");
+                    self.import.report("در حال لغو رونویسی…");
                 }
             }
             ImportAction::Copy => match self.import.copy() {
-                Ok(()) => self.import.report("Text copied."),
+                Ok(()) => self.import.report("متن کپی شد."),
                 Err(error) => self.import.report(&error),
             },
             ImportAction::Save => match self.import.save() {
-                Ok(true) => self.import.report("Text saved to TXT."),
+                Ok(true) => self.import.report("متن در فایل TXT ذخیره شد."),
                 Ok(false) => {}
                 Err(error) => self.import.report(&error),
             },
@@ -1206,7 +1215,7 @@ impl AppCoordinator {
     fn start_file_import(&mut self, path: PathBuf) {
         if self.import_cancel.is_some() {
             self.import.report(
-                "A file is already being processed. Wait for the result or cancel.",
+                "یک فایل در حال پردازش است. منتظر نتیجه بمانید یا لغو کنید.",
             );
             return;
         }
@@ -1219,7 +1228,7 @@ impl AppCoordinator {
             .file_name()
             .unwrap_or(path.as_os_str())
             .to_string_lossy();
-        self.import.report(&format!("Transcribing {name}..."));
+        self.import.report(&format!("در حال رونویسی {name}…"));
         self.asr.send(AsrCommand::TranscribeFile {
             path,
             language: self.import.language(),

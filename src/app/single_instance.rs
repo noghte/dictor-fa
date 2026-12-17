@@ -251,9 +251,9 @@ mod imp {
     /// Проверяет, запущен ли уже экземпляр приложения; при наличии — просит его показать окно настроек.
     pub fn acquire_or_notify_existing() -> Result<InstanceCheck, String> {
         let dir = paths::app_data_dir()
-            .map_err(|e| format!("Не удалось определить каталог данных: {e}"))?;
+            .map_err(|e| format!("پوشهٔ داده‌ها پیدا نشد: {e}"))?;
         fs::create_dir_all(&dir)
-            .map_err(|e| format!("Не удалось создать каталог данных: {e}"))?;
+            .map_err(|e| format!("پوشهٔ داده‌ها ساخته نشد: {e}"))?;
 
         let lock_path = dir.join("dictor.lock");
         let sock_path = dir.join("dictor.sock");
@@ -264,7 +264,7 @@ mod imp {
             .write(true)
             .truncate(false)
             .open(&lock_path)
-            .map_err(|e| format!("Не удалось открыть lock-файл: {e}"))?;
+            .map_err(|e| format!("فایل قفل باز نشد: {e}"))?;
 
         let rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if rc != 0 {
@@ -276,12 +276,12 @@ mod imp {
                 }
                 return Ok(InstanceCheck::AlreadyRunning);
             }
-            return Err(format!("Не удалось проверить запуск Диктора: {err}"));
+            return Err(format!("وضعیت اجرای دیکتور بررسی نشد: {err}"));
         }
 
         let _ = fs::remove_file(&sock_path);
         let listener = UnixListener::bind(&sock_path)
-            .map_err(|e| format!("Не удалось создать IPC-сокет: {e}"))?;
+            .map_err(|e| format!("ارتباط داخلی ساخته نشد: {e}"))?;
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = stop.clone();
 
@@ -303,7 +303,7 @@ mod imp {
                     }
                 }
             })
-            .map_err(|e| format!("Не удалось запустить поток IPC: {e}"))?;
+            .map_err(|e| format!("ارتباط داخلی آغاز نشد: {e}"))?;
 
         Ok(InstanceCheck::Primary(SingleInstanceGuard {
             _lock_file: lock_file,

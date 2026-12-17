@@ -74,17 +74,17 @@ impl CaptureOutcome {
     pub fn warning(&self) -> Option<String> {
         let mut warnings = Vec::new();
         if let Some(error) = &self.failure {
-            warnings.push(format!("Запись прервалась. {error}"));
+            warnings.push(format!("ضبط قطع شد. {error}"));
         }
         if self.xruns > 0 {
             warnings.push(format!(
-                "Сбоев аудиоустройства: {}. Возможны пропуски.",
+                "خطای دستگاه صوتی: {}. ممکن است بخشی از صدا افتاده باشد.",
                 self.xruns
             ));
         }
         if self.lost_frames > 0 {
             warnings.push(format!(
-                "Буфер записи переполнился. Пропущено кадров: {}.",
+                "حافظهٔ ضبط پر شد. فریم‌های ازدست‌رفته: {}.",
                 self.lost_frames
             ));
         }
@@ -151,7 +151,7 @@ impl AudioCaptureHandle {
                 }
                 let _ = finished.send(outcome);
             })
-            .map_err(|error| format!("Не удалось создать поток захвата: {error}"))?;
+            .map_err(|error| format!("ضبط آغاز نشد: {error}"))?;
         Ok(Self {
             stop: Some(stop),
             join: Some(join),
@@ -173,7 +173,7 @@ impl AudioCaptureHandle {
             Ok(outcome) => Some(outcome),
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => Some(CaptureOutcome {
-                failure: Some("Поток записи завершился неожиданно".into()),
+                failure: Some("ضبط ناگهان متوقف شد".into()),
                 xruns: self.status.xruns.load(Ordering::Relaxed),
                 lost_frames: self.status.lost_frames.load(Ordering::Relaxed),
             }),
@@ -213,15 +213,15 @@ fn run_capture(
         .and_then(|id| host.device_by_id(&id));
     let device = preferred
         .or_else(|| host.default_input_device())
-        .ok_or("Микрофон не найден")?;
+        .ok_or("میکروفون پیدا نشد")?;
     let supported = device
         .default_input_config()
-        .map_err(|error| format!("Ошибка конфигурации микрофона: {error}"))?;
+        .map_err(|error| format!("خطا در تنظیم میکروفون: {error}"))?;
     let format = supported.sample_format();
     let mut config = supported.config();
     let rate = config.sample_rate;
     if rate == 0 || config.channels == 0 {
-        return Err("Микрофон сообщил неверный формат потока".into());
+        return Err("قالب صدای میکروفون نامعتبر است".into());
     }
     let frames_per_packet = (rate / 50).clamp(1, 8192) as usize;
     config.buffer_size = BufferSize::Fixed(rate / 8);
@@ -236,7 +236,7 @@ fn run_capture(
             config.buffer_size = BufferSize::Default;
             open_stream(&device, config, format, frames_per_packet, status)
         })
-        .map_err(|error| format!("Не удалось открыть микрофон: {error}"))?;
+        .map_err(|error| format!("میکروفون باز نشد: {error}"))?;
 
     // WAV writer with TEMP fallback (task): a storage failure (AccessDenied,
     // long path, AV lock) must NEVER abort capture — retry once in %TEMP%,
@@ -307,19 +307,19 @@ fn run_capture(
     } else {
         stream
             .play()
-            .map_err(|error| format!("Не удалось начать запись: {error}"))
+            .map_err(|error| format!("ضبط شروع نشد: {error}"))
     };
     if !already_stopped && result.is_ok() {
         loop {
             select_biased! {
                 recv(stop) -> _ => break,
                 recv(packets.errors) -> error => {
-                    result = Err(error.map_or_else(|_| "Поток микрофона завершился".into(), |error| error.to_string()));
+                    result = Err(error.map_or_else(|_| "ارتباط با میکروفون قطع شد".into(), |error| error.to_string()));
                     break;
                 }
                 recv(packets.ready) -> packet => {
                     let Ok(packet) = packet else {
-                        result = Err("Микрофон перестал передавать звук".into());
+                        result = Err("میکروفون دیگر صدایی نمی‌فرستد".into());
                         break;
                     };
                     consume(&packet, &mut writer);

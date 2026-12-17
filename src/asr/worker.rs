@@ -146,7 +146,7 @@ impl AsrWorkerHandle {
                     .is_err()
                 {
                     (self.emit)(AsrUiEvent::FileFinished(Err(
-                        "Файл уже обрабатывается. Дождитесь результата или отмените распознавание."
+                        "یک فایل در حال پردازش است. منتظر بمانید یا لغو کنید."
                             .into(),
                     )));
                     return;
@@ -162,7 +162,7 @@ impl AsrWorkerHandle {
                 {
                     self.import_busy.store(false, Ordering::Release);
                     (self.emit)(AsrUiEvent::FileFinished(Err(
-                        "Поток распознавания файлов остановлен.".into(),
+                        "رونویسی فایل متوقف شده است.".into(),
                     )));
                 }
             }
@@ -300,11 +300,11 @@ impl<'m> ActiveSession<'m> {
     }
 
     fn report_read_failure(&self, error: io::Error, emit: &dyn Fn(AsrUiEvent)) {
-        let mut message = format!("Не удалось прочитать запись: {error}");
+        let mut message = format!("ضبط خوانده نشد: {error}");
         let partial =
             compose_with_prefix(&self.committed, self.has_committed, &self.open, &self.tail);
         if !partial.is_empty() && self.recording.save_partial(&partial).is_ok() {
-            message.push_str(". Промежуточный текст сохранён");
+            message.push_str(". متن موقت ذخیره شد");
         }
         emit(AsrUiEvent::Failed {
             session_id: self.id,

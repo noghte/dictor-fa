@@ -8,6 +8,13 @@ DICTATE NOW box, `dictor-fa transcribe` CLI, per-user Inno Setup installer
 (installer/installer.iss), English Windows UI. Source:
 https://github.com/sefga/dictor-tinyasr
 
+Persian adaptation: Nassami1, https://github.com/Nassami1/dictor-fa
+
+Modified 2026-12-17 by payman21 (https://github.com/payman21/dictor-fa):
+Persian right-to-left macOS interface, Persian-only recognition on macOS,
+macOS compile and packaging fixes, update checks turned off on macOS, and
+some messages shared with Windows translated into Persian.
+
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by
 the Free Software Foundation, either version 3 of the License, or

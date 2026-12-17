@@ -7,7 +7,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{
     NSBackingStoreType, NSBezierPath, NSColor, NSEvent, NSFont, NSFontWeightMedium,
     NSFontWeightRegular, NSForegroundColorAttributeName, NSFontAttributeName, NSPanel,
-    NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSScreen, NSStringDrawing, NSView,
+    NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSTextAlignment, NSWritingDirection, NSScreen, NSStringDrawing, NSView,
     NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
@@ -44,7 +44,7 @@ impl Default for OverlayModel {
             level_rms: 0.0,
             live_text: String::new(),
             show_live_text: true,
-            lang_tag: "FA".to_string(),
+            lang_tag: "فا".to_string(),
             elapsed: Duration::ZERO,
             eco: false,
             shown_at: None,
@@ -127,7 +127,7 @@ define_class!(
             bar_color.setFill();
             for (idx, &lvl) in st.wave.bars.iter().enumerate() {
                 let bh = (5.0 + max_bar_h * (lvl as CGFloat)).clamp(5.0, max_bar_h);
-                let bx = wave_x0 + (idx as CGFloat) * 7.0;
+                let bx = w - wave_x0 - 4.0 - (idx as CGFloat) * 7.0;
                 let bar_rect = CGRect::new(CGPoint::new(bx, wave_cy - bh / 2.0), CGSize::new(4.0, bh));
                 let bar = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(bar_rect, 2.0, 2.0);
                 bar.fill();
@@ -140,17 +140,17 @@ define_class!(
             );
             let display = match &st.model.phase {
                 OverlayPhase::Error(msg) | OverlayPhase::Notice(msg) => tail_chars(msg, 120),
-                OverlayPhase::Starting => "Opening microphone...".to_string(),
+                OverlayPhase::Starting => "در حال باز کردن میکروفون…".to_string(),
                 OverlayPhase::Finalizing
                     if !st.model.show_live_text || st.model.live_text.trim().is_empty() =>
                 {
-                    "Writing...".to_string()
+                    "در حال نوشتن…".to_string()
                 }
                 OverlayPhase::Listening if !st.model.show_live_text => {
-                    "Listening...".to_string()
+                    "در حال شنیدن…".to_string()
                 }
                 _ if st.model.live_text.trim().is_empty() => {
-                    "Listening... (Esc to cancel)".to_string()
+                    "در حال شنیدن… (لغو: Esc)".to_string()
                 }
                 _ => tail_chars(&st.model.live_text, 125),
             };
@@ -163,6 +163,8 @@ define_class!(
             };
             let fg = if is_hint { &hint_color } else { &text_color };
             let para = NSMutableParagraphStyle::new();
+            para.setAlignment(NSTextAlignment::Right);
+            para.setBaseWritingDirection(NSWritingDirection::RightToLeft);
 
             let keys = [
                 unsafe { NSFontAttributeName },
@@ -175,7 +177,7 @@ define_class!(
             let ns_text = NSString::from_str(&display);
             let text_y = if display.chars().count() > 48 { 14.0 } else { (h - 20.0) / 2.0 };
             let text_rect = CGRect::new(
-                CGPoint::new(84.0, text_y),
+                CGPoint::new(20.0, text_y),
                 CGSize::new((w - 104.0).max(40.0), h - text_y - 8.0),
             );
             unsafe {

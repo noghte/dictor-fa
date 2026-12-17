@@ -87,13 +87,13 @@ impl MacosEventTap {
         let tap_thread = thread::Builder::new()
             .name("macos-event-tap".into())
             .spawn(move || run_event_tap_loop(tap_stop))
-            .map_err(|e| format!("Не удалось запустить поток перехвата клавиш: {e}"))?;
+            .map_err(|e| format!("دریافت کلید میانبر آغاز نشد: {e}"))?;
 
         let tick_stop = stop_flag.clone();
         let tick_thread = thread::Builder::new()
             .name("hotkey-tick".into())
             .spawn(move || run_tick_loop(tick_stop))
-            .map_err(|e| format!("Не удалось запустить таймер хоткея: {e}"))?;
+            .map_err(|e| format!("زمان‌سنج کلید میانبر آغاز نشد: {e}"))?;
 
         Ok(Self {
             stop_flag,

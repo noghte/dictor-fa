@@ -11,22 +11,24 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSColor, NSControlStateValueOff, NSControlStateValueOn,
-    NSMenu, NSMenuItem, NSTextField, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSBorderType, NSFont, NSMenu, NSMenuItem, NSScrollView, NSTextAlignment, NSTextField, NSTextView,
+    NSUserInterfaceLayoutDirection, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWritingDirection,
 };
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString};
 
 use crate::audio::capture::{AudioInputDeviceInfo, list_input_devices};
 use crate::hotkey::binding::{HotkeyBinding, ModifierKey, TriggerMode, VK_ESCAPE, is_modifier_vk};
 use crate::hotkey::macos_tap::{MacosEventTap, open_accessibility_settings};
-use crate::storage::config::{LanguageMode, UserConfig};
+use crate::storage::config::{UserConfig};
 use crate::ui::macos::widgets::{
     DictorBadgeView, DictorButtonView, DictorCardView, DictorDropView, DictorKeycapsView,
     DictorMeterView, DictorProgressView, DictorSegmentedView, DictorSelectorView, DictorSwitchView,
+    DictorTextBoxBgView, mirror_subviews,
     MacButtonStyle, MacIconKind, add_label, add_styled_label, current_palette, rect,
     style_window_chrome,
 };
 use crate::ui::theme::{
-    SettingsLayoutMetrics, hotkey_keycaps, language_segment_label, smooth_level,
+    SettingsLayoutMetrics, hotkey_keycaps, smooth_level,
     trigger_mode_segment_label,
 };
 use crate::update::UpdateStatus;
@@ -45,6 +47,8 @@ pub enum SettingsAction {
     CheckUpdates,
     InstallUpdate,
     OpenReleaseNotes,
+    DictateHold(bool),
+    DictateCopy,
 }
 
 struct SettingsState {
@@ -70,7 +74,8 @@ struct SettingsState {
     keycaps_view: Retained<DictorKeycapsView>,
     btn_hotkey: Retained<DictorButtonView>,
     seg_mode: Retained<DictorSegmentedView>,
-    seg_lang: Retained<DictorSegmentedView>,
+    lbl_dictate_status: Retained<NSTextField>,
+    dictate_view: Retained<NSTextView>,
     sel_mic: Retained<DictorSelectorView>,
     meter_mic: Retained<DictorMeterView>,
     btn_mic_test: Retained<DictorButtonView>,
@@ -180,7 +185,7 @@ impl SettingsWindow {
         mtm: MainThreadMarker,
     ) -> Result<Self, String> {
         let w = SettingsLayoutMetrics::WIDTH as f64; // 460
-        let h = 560.0_f64;
+        let h = 646.0_f64;
         let pad = SettingsLayoutMetrics::PAD_X as f64;
         let cw = w - pad * 2.0; // 428
         let r_card = SettingsLayoutMetrics::CARD_RADIUS as f64;
@@ -196,7 +201,7 @@ impl SettingsWindow {
                 false,
             )
         };
-        window.setTitle(&NSString::from_str("Диктор — Настройки"));
+        window.setTitle(&NSString::from_str("دیکتور — تنظیمات"));
         unsafe { window.setReleasedWhenClosed(false) };
         window.center();
         style_window_chrome(&window, &current_palette(mtm));
@@ -221,14 +226,14 @@ impl SettingsWindow {
         // Шапка с логотипом-волной и адаптивным статусом Accessibility
         let badge = DictorBadgeView::new(rect(pad, 12.0, 32.0, 32.0), mtm);
         content.addSubview(&badge);
-        add_styled_label(&content, "Диктор", rect(pad + 42.0, 9.0, 200.0, 20.0), 15.5, true, false, false, mtm);
+        add_styled_label(&content, "دیکتور", rect(pad + 42.0, 9.0, 200.0, 20.0), 15.5, true, false, false, mtm);
         let lbl_banner = add_styled_label(&content, "", rect(pad + 42.0, 29.0, cw - 42.0, 16.0), 11.5, false, true, false, mtm);
 
         let lbl_ax_status = add_styled_label(&content, "", rect(pad, 50.0, 290.0, 26.0), 11.0, false, true, true, mtm);
         let slot_ax = state_slot.clone();
         let btn_ax_open = DictorButtonView::new(
             rect(pad + cw - 134.0, 49.0, 134.0, 26.0),
-            "Настроить доступ…",
+            "تنظیم دسترسی…",
             MacButtonStyle::Secondary,
             None,
             Box::new(move || {
@@ -254,11 +259,11 @@ impl SettingsWindow {
         content.addSubview(&btn_ax_open);
 
         // Карточка 1: Диктовка
-        let card1 = DictorCardView::new(rect(pad, 82.0, cw, 142.0), r_card, mtm);
+        let card1 = DictorCardView::new(rect(pad, 82.0, cw, 110.0), r_card, mtm);
         content.addSubview(&card1);
-        add_styled_label(&card1, "ДИКТОВКА", rect(12.0, 8.0, 200.0, 16.0), 11.0, true, true, false, mtm);
+        add_styled_label(&card1, "دیکته", rect(12.0, 8.0, 200.0, 16.0), 11.0, true, true, false, mtm);
 
-        add_styled_label(&card1, "Клавиша", rect(12.0, 32.0, 68.0, 24.0), 13.0, false, true, false, mtm);
+        add_styled_label(&card1, "کلید", rect(12.0, 32.0, 68.0, 24.0), 13.0, false, true, false, mtm);
         let keycaps_view = DictorKeycapsView::new(
             rect(86.0, 29.0, 224.0, 28.0),
             hotkey_keycaps(&initial_config.hotkey),
@@ -269,7 +274,7 @@ impl SettingsWindow {
         let slot_hk = state_slot.clone();
         let btn_hotkey = DictorButtonView::new(
             rect(cw - 110.0, 29.0, 98.0, 28.0),
-            "Изменить…",
+            "تغییر…",
             MacButtonStyle::Secondary,
             None,
             Box::new(move || {
@@ -283,7 +288,7 @@ impl SettingsWindow {
                         let (tx, rx) = unbounded();
                         MacosEventTap::set_capture_channel(Some(tx));
                         let _ = HOTKEY_CAPTURE_RX.lock().map(|mut g| *g = Some(rx));
-                        st.btn_hotkey.set_title("Отмена (Esc)");
+                        st.btn_hotkey.set_title("لغو (Esc)");
                         st.keycaps_view.set_caps(Vec::new(), true);
                     } else {
                         st.capturing_hotkey = false;
@@ -297,7 +302,7 @@ impl SettingsWindow {
         );
         card1.addSubview(&btn_hotkey);
 
-        add_styled_label(&card1, "Режим", rect(12.0, 67.0, 68.0, 24.0), 13.0, false, true, false, mtm);
+        add_styled_label(&card1, "حالت", rect(12.0, 67.0, 68.0, 24.0), 13.0, false, true, false, mtm);
         let slot_mode = state_slot.clone();
         let mode_labels = TriggerMode::all()
             .into_iter()
@@ -320,39 +325,16 @@ impl SettingsWindow {
         );
         card1.addSubview(&seg_mode);
 
-        add_styled_label(&card1, "Язык", rect(12.0, 103.0, 68.0, 24.0), 13.0, false, true, false, mtm);
-        let slot_lang = state_slot.clone();
-        let lang_labels = LanguageMode::all()
-            .into_iter()
-            .map(|l| language_segment_label(l).to_string())
-            .collect();
-        let seg_lang = DictorSegmentedView::new(
-            rect(86.0, 100.0, cw - 98.0, 30.0),
-            lang_labels,
-            0,
-            Box::new(move |idx| {
-                if let Some(rc) = slot_lang.borrow().as_ref() {
-                    let mut st = rc.borrow_mut();
-                    if let Some(&lang) = LanguageMode::all().get(idx) {
-                        st.config.language_mode = lang;
-                        emit_config_update(&st);
-                    }
-                }
-            }),
-            mtm,
-        );
-        card1.addSubview(&seg_lang);
-
         // Карточка 2: Микрофон
-        let card2 = DictorCardView::new(rect(pad, 234.0, cw, 96.0), r_card, mtm);
+        let card2 = DictorCardView::new(rect(pad, 202.0, cw, 96.0), r_card, mtm);
         content.addSubview(&card2);
-        add_styled_label(&card2, "МИКРОФОН", rect(12.0, 8.0, 200.0, 16.0), 11.0, true, true, false, mtm);
+        add_styled_label(&card2, "میکروفون", rect(12.0, 8.0, 200.0, 16.0), 11.0, true, true, false, mtm);
 
         let slot_mic = state_slot.clone();
         let target_mic = target.clone();
         let sel_mic = DictorSelectorView::new(
             rect(12.0, 28.0, cw - 24.0, 30.0),
-            "Системный по умолчанию",
+            "پیش‌فرض سیستم",
             Box::new(move |view, event| {
                 if let Some(st_rc) = slot_mic.borrow().as_ref() {
                     let st = st_rc.borrow();
@@ -364,21 +346,21 @@ impl SettingsWindow {
         );
         card2.addSubview(&sel_mic);
 
-        add_styled_label(&card2, "Сигнал", rect(12.0, 64.0, 56.0, 22.0), 13.0, false, true, false, mtm);
+        add_styled_label(&card2, "صدا", rect(12.0, 64.0, 56.0, 22.0), 13.0, false, true, false, mtm);
         let meter_mic = DictorMeterView::new(rect(72.0, 70.0, cw - 186.0, 10.0), mtm);
         card2.addSubview(&meter_mic);
 
         let slot_test = state_slot.clone();
         let btn_mic_test = DictorButtonView::new(
             rect(cw - 108.0, 62.0, 96.0, 26.0),
-            "Проверить",
+            "آزمایش",
             MacButtonStyle::Secondary,
             None,
             Box::new(move || {
                 if let Some(st_rc) = slot_test.borrow().as_ref() {
                     let mut st = st_rc.borrow_mut();
                     st.mic_testing = !st.mic_testing;
-                    st.btn_mic_test.set_title(if st.mic_testing { "Стоп" } else { "Проверить" });
+                    st.btn_mic_test.set_title(if st.mic_testing { "توقف" } else { "آزمایش" });
                     st.btn_mic_test.set_style(if st.mic_testing {
                         MacButtonStyle::Primary
                     } else {
@@ -396,10 +378,66 @@ impl SettingsWindow {
         );
         card2.addSubview(&btn_mic_test);
 
+        // Dictate inside the app: hold the button, speak, release.
+        let card_dict = DictorCardView::new(rect(pad, 308.0, cw, 170.0), r_card, mtm);
+        content.addSubview(&card_dict);
+        add_styled_label(&card_dict, "دیکته در همین پنجره", rect(12.0, 8.0, 200.0, 16.0), 11.0, true, true, false, mtm);
+        let lbl_dictate_status = add_styled_label(&card_dict, "", rect(12.0, 140.0, cw - 24.0, 18.0), 11.5, false, true, false, mtm);
+        let text_bg = DictorTextBoxBgView::new(rect(12.0, 30.0, cw - 24.0, 68.0), mtm);
+        card_dict.addSubview(&text_bg);
+        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(8.0, 4.0, cw - 40.0, 60.0));
+        scroll.setHasVerticalScroller(true);
+        scroll.setBorderType(NSBorderType::NoBorder);
+        scroll.setDrawsBackground(false);
+        let dictate_view = NSTextView::initWithFrame(NSTextView::alloc(mtm), rect(0.0, 0.0, cw - 40.0, 60.0));
+        dictate_view.setEditable(false);
+        dictate_view.setSelectable(true);
+        dictate_view.setDrawsBackground(false);
+        dictate_view.setTextColor(Some(&NSColor::labelColor()));
+        dictate_view.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+        dictate_view.setAlignment(NSTextAlignment::Right);
+        dictate_view.setBaseWritingDirection(NSWritingDirection::RightToLeft);
+        scroll.setDocumentView(Some(&dictate_view));
+        text_bg.addSubview(&scroll);
+
+        let btn_hold = DictorButtonView::new(
+            rect(12.0, 106.0, 190.0, 30.0),
+            "نگه دارید و صحبت کنید",
+            MacButtonStyle::Primary,
+            Some(MacIconKind::Mic),
+            Box::new(|| {}),
+            mtm,
+        );
+        let slot_hold = state_slot.clone();
+        btn_hold.set_hold_handler(Box::new(move |down| {
+            if let Some(st_rc) = slot_hold.borrow().as_ref() {
+                let st = st_rc.borrow();
+                let _ = st.action_tx.send(SettingsAction::DictateHold(down));
+                st.wake.post();
+            }
+        }));
+        card_dict.addSubview(&btn_hold);
+        let slot_copy = state_slot.clone();
+        let btn_copy = DictorButtonView::new(
+            rect(cw - 108.0, 106.0, 96.0, 30.0),
+            "کپی",
+            MacButtonStyle::Secondary,
+            Some(MacIconKind::Copy),
+            Box::new(move || {
+                if let Some(st_rc) = slot_copy.borrow().as_ref() {
+                    let st = st_rc.borrow();
+                    let _ = st.action_tx.send(SettingsAction::DictateCopy);
+                    st.wake.post();
+                }
+            }),
+            mtm,
+        );
+        card_dict.addSubview(&btn_copy);
+
         // Карточка 3: Система и обновления
-        let card3 = DictorCardView::new(rect(pad, 340.0, cw, 166.0), r_card, mtm);
+        let card3 = DictorCardView::new(rect(pad, 488.0, cw, 104.0), r_card, mtm);
         content.addSubview(&card3);
-        add_styled_label(&card3, "СИСТЕМА И ОБНОВЛЕНИЯ", rect(12.0, 8.0, 240.0, 16.0), 11.0, true, true, false, mtm);
+        add_styled_label(&card3, "سیستم", rect(12.0, 8.0, 240.0, 16.0), 11.0, true, true, false, mtm);
 
         let make_switch = |y: f64, label: &str, on: bool, cb: Box<dyn Fn(bool)>| -> Retained<DictorSwitchView> {
             add_label(&card3, label, rect(12.0, y + 1.0, cw - 70.0, 20.0), false, mtm);
@@ -411,7 +449,7 @@ impl SettingsWindow {
         let slot1 = state_slot.clone();
         let sw_live = make_switch(
             29.0,
-            "Живой текст на плавающей панели",
+            "نمایش زندهٔ متن در نشانگر شناور",
             initial_config.show_live_text,
             Box::new(move |on| {
                 if let Some(rc) = slot1.borrow().as_ref() {
@@ -424,7 +462,7 @@ impl SettingsWindow {
         let slot2 = state_slot.clone();
         let sw_sound = make_switch(
             54.0,
-            "Звуковой сигнал начала и конца записи",
+            "صدای شروع و پایان ضبط",
             initial_config.sound_cues,
             Box::new(move |on| {
                 if let Some(rc) = slot2.borrow().as_ref() {
@@ -437,7 +475,7 @@ impl SettingsWindow {
         let slot3 = state_slot.clone();
         let sw_autostart = make_switch(
             79.0,
-            "Запускать при входе в систему (LaunchAgent)",
+            "اجرا هنگام ورود به مک",
             initial_config.autostart,
             Box::new(move |on| {
                 if let Some(rc) = slot3.borrow().as_ref() {
@@ -448,18 +486,19 @@ impl SettingsWindow {
             }),
         );
         let slot4 = state_slot.clone();
-        let sw_auto_updates = make_switch(
-            104.0,
-            "Автоматически проверять обновления",
+        let sw_auto_updates = DictorSwitchView::new(
+            rect(cw - 50.0, 104.0, 38.0, 20.0),
             initial_config.auto_check_updates,
-            Box::new(move |on| {
+            Box::new(move |on: bool| {
                 if let Some(rc) = slot4.borrow().as_ref() {
                     let mut st = rc.borrow_mut();
                     st.config.auto_check_updates = on;
                     emit_config_update(&st);
                 }
             }),
+            mtm,
         );
+        card3.addSubview(&sw_auto_updates);
 
         let lbl_update_status = add_styled_label(&card3, "", rect(12.0, 134.0, 224.0, 18.0), 11.5, false, true, false, mtm);
         let progress_update = DictorProgressView::new(rect(12.0, 155.0, 224.0, 4.0), mtm);
@@ -469,7 +508,7 @@ impl SettingsWindow {
         let slot_upd = state_slot.clone();
         let btn_update = DictorButtonView::new(
             rect(cw - 184.0, 132.0, 90.0, 22.0),
-            "Проверить",
+            "آزمایش",
             MacButtonStyle::Subtle,
             None,
             Box::new(move || {
@@ -493,7 +532,7 @@ impl SettingsWindow {
         let slot_rn = state_slot.clone();
         let btn_release_notes = DictorButtonView::new(
             rect(cw - 90.0, 132.0, 78.0, 22.0),
-            "Что нового",
+            "تازه‌ها",
             MacButtonStyle::Subtle,
             None,
             Box::new(move || {
@@ -506,12 +545,17 @@ impl SettingsWindow {
             mtm,
         );
         card3.addSubview(&btn_release_notes);
+        // No Mac releases are published for this fork, so updating stays hidden.
+        sw_auto_updates.setHidden(true);
+        lbl_update_status.setHidden(true);
+        btn_update.setHidden(true);
+        btn_release_notes.setHidden(true);
 
         // Футер
         let slot_imp = state_slot.clone();
         let btn_import = DictorButtonView::new(
-            rect(pad, 516.0, 168.0, 32.0),
-            "Распознать аудио…",
+            rect(pad, 602.0, 168.0, 32.0),
+            "رونویسی فایل…",
             MacButtonStyle::Secondary,
             Some(MacIconKind::AudioFile),
             Box::new(move || {
@@ -527,8 +571,8 @@ impl SettingsWindow {
 
         let slot_exit = state_slot.clone();
         let btn_exit = DictorButtonView::new(
-            rect(w - pad - 208.0, 516.0, 92.0, 32.0),
-            "Выход",
+            rect(w - pad - 208.0, 602.0, 92.0, 32.0),
+            "خروج",
             MacButtonStyle::GhostDanger,
             None,
             Box::new(move || {
@@ -544,8 +588,8 @@ impl SettingsWindow {
 
         let slot_min = state_slot.clone();
         let btn_minimize = DictorButtonView::new(
-            rect(w - pad - 108.0, 516.0, 108.0, 32.0),
-            "Скрыть",
+            rect(w - pad - 108.0, 602.0, 108.0, 32.0),
+            "پنهان کردن",
             MacButtonStyle::Primary,
             None,
             Box::new(move || {
@@ -581,7 +625,8 @@ impl SettingsWindow {
             keycaps_view,
             btn_hotkey,
             seg_mode,
-            seg_lang,
+            lbl_dictate_status,
+            dictate_view,
             sel_mic,
             meter_mic,
             btn_mic_test,
@@ -594,6 +639,7 @@ impl SettingsWindow {
             btn_update,
             btn_release_notes,
         }));
+        mirror_subviews(&content);
         *state_slot.borrow_mut() = Some(state.clone());
         *target.ivars().state.borrow_mut() = Some(state.clone());
         {
@@ -652,18 +698,26 @@ impl SettingsWindow {
         let mut st = self.state.borrow_mut();
         st.mic_testing = false;
         st.mic_level_smooth = 0.0;
-        st.btn_mic_test.set_title("Проверить");
+        st.btn_mic_test.set_title("آزمایش");
         st.btn_mic_test.set_style(MacButtonStyle::Secondary);
         st.meter_mic.set_level(0.0, false);
     }
 
-    // DICTATE NOW box stubs (Windows-only UI in this cut; the coordinator
-    // calls these unconditionally, so they must exist on macOS too).
-    pub fn set_dictate_partial(&self, _text: &str) {}
-    pub fn set_dictate_final(&self, _text: &str) {}
-    pub fn set_dictate_status(&self, _status: &str) {}
+    pub fn set_dictate_partial(&self, text: &str) {
+        self.state.borrow().dictate_view.setString(&NSString::from_str(text));
+    }
+
+    pub fn set_dictate_final(&self, text: &str) {
+        self.set_dictate_partial(text);
+        self.set_dictate_status("آماده است");
+    }
+
+    pub fn set_dictate_status(&self, status: &str) {
+        self.state.borrow().lbl_dictate_status.setStringValue(&NSString::from_str(status));
+    }
+
     pub fn dictate_text(&self) -> String {
-        String::new()
+        self.state.borrow().dictate_view.string().to_string()
     }
 
     pub fn set_update_status(&self, status: &UpdateStatus) {
@@ -684,7 +738,7 @@ impl SettingsWindow {
             st.mic_testing = false;
             st.mic_level_smooth = 0.0;
             let _ = st.action_tx.send(SettingsAction::ToggleMicTest(false));
-            st.btn_mic_test.set_title("Проверить");
+            st.btn_mic_test.set_title("آزمایش");
             st.btn_mic_test.set_style(MacButtonStyle::Secondary);
             st.meter_mic.set_level(0.0, false);
         }
@@ -767,6 +821,7 @@ fn build_mic_menu(
     mtm: MainThreadMarker,
 ) -> Retained<NSMenu> {
     let menu = NSMenu::new(mtm);
+    menu.setUserInterfaceLayoutDirection(NSUserInterfaceLayoutDirection::RightToLeft);
     let make_item = |title: &str, tag: isize, checked: bool| -> Retained<NSMenuItem> {
         let item = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -788,7 +843,7 @@ fn build_mic_menu(
         item
     };
 
-    let def_item = make_item("Системный по умолчанию", 0, st.config.input_device_id.is_none());
+    let def_item = make_item("پیش‌فرض سیستم", 0, st.config.input_device_id.is_none());
     menu.addItem(&def_item);
     for (i, dev) in st.devices.iter().enumerate() {
         let checked = st.config.input_device_id.as_deref() == Some(dev.id.as_str());
@@ -804,7 +859,7 @@ fn selected_mic_label(st: &SettingsState) -> String {
     {
         return dev.name.clone();
     }
-    "Системный по умолчанию".to_string()
+    "پیش‌فرض سیستم".to_string()
 }
 
 fn emit_config_update(st: &SettingsState) {
@@ -815,7 +870,7 @@ fn emit_config_update(st: &SettingsState) {
 }
 
 fn reset_hotkey_labels(st: &SettingsState) {
-    st.btn_hotkey.set_title("Изменить…");
+    st.btn_hotkey.set_title("تغییر…");
     st.keycaps_view
         .set_caps(hotkey_keycaps(&st.config.hotkey), false);
 }
@@ -828,14 +883,14 @@ fn sync_ax_status(st: &mut SettingsState) {
     st.last_ax_trusted = Some(trusted);
     if trusted {
         st.lbl_ax_status.setStringValue(&NSString::from_str(
-            "Универсальный доступ активен — глобальная диктовка работает.",
+            "دسترس‌پذیری فعال است؛ دیکته در همهٔ برنامه‌ها کار می‌کند.",
         ));
         st.lbl_ax_status
             .setTextColor(Some(&NSColor::systemGreenColor()));
         st.btn_ax_open.setHidden(true);
     } else {
         st.lbl_ax_status.setStringValue(&NSString::from_str(
-            "Нужен «Универсальный доступ». Если уже включён — выкл./вкл. в настройках.",
+            "مجوز «دسترس‌پذیری» لازم است. اگر روشن است، خاموش و دوباره روشن کنید.",
         ));
         st.lbl_ax_status
             .setTextColor(Some(&NSColor::systemOrangeColor()));
@@ -846,12 +901,12 @@ fn sync_ax_status(st: &mut SettingsState) {
 fn sync_controls_from_state(st: &mut SettingsState) {
     let banner_text = if st.config.first_run_completed {
         format!(
-            "Автономная диктовка • Нажмите {} в любом поле ввода",
+            "دیکتهٔ آفلاین • در هر کادر متنی {} را بزنید",
             st.config.hotkey.display_label()
         )
     } else {
         format!(
-            "Зажмите {} или нажмите коротко для свободных рук",
+            "{} را نگه دارید، یا برای حالت آزاد کوتاه بزنید",
             st.config.hotkey.display_label()
         )
     };
@@ -869,12 +924,6 @@ fn sync_controls_from_state(st: &mut SettingsState) {
     st.seg_mode.set_selected(mode_idx);
 
     st.sel_mic.set_title(&selected_mic_label(st));
-
-    let lang_idx = LanguageMode::all()
-        .iter()
-        .position(|&l| l == st.config.language_mode)
-        .unwrap_or(0);
-    st.seg_lang.set_selected(lang_idx);
 
     st.sw_live.set_checked(st.config.show_live_text);
     st.sw_sound.set_checked(st.config.sound_cues);
@@ -894,12 +943,12 @@ fn sync_update_controls(st: &SettingsState) {
         st.progress_update.set_percent(0);
     }
     let (btn_text, btn_enabled) = match &st.update_status {
-        UpdateStatus::Available(target) => (format!("Обновить {}", target.tag), true),
-        UpdateStatus::Checking { .. } => ("Проверка…".to_string(), false),
-        UpdateStatus::Downloading { .. } => ("Загрузка…".to_string(), false),
-        UpdateStatus::WaitingForIdle(_) => ("Ожидание…".to_string(), false),
-        UpdateStatus::Applying { .. } => ("Перезапуск…".to_string(), false),
-        _ => ("Проверить".to_string(), true),
+        UpdateStatus::Available(target) => (format!("به‌روزرسانی {}", target.tag), true),
+        UpdateStatus::Checking { .. } => ("در حال بررسی…".to_string(), false),
+        UpdateStatus::Downloading { .. } => ("در حال دریافت…".to_string(), false),
+        UpdateStatus::WaitingForIdle(_) => ("در انتظار…".to_string(), false),
+        UpdateStatus::Applying { .. } => ("راه‌اندازی دوباره…".to_string(), false),
+        _ => ("بررسی".to_string(), true),
     };
     st.btn_update.set_title(&btn_text);
     st.btn_update.set_enabled(btn_enabled);

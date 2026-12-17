@@ -75,7 +75,7 @@ mod imp {
                     return Ok(OpenClipboardGuard);
                 }
                 if Instant::now() >= deadline {
-                    return Err("Clipboard is busy in another app".into());
+                    return Err("کلیپ‌بورد در اختیار برنامهٔ دیگری است".into());
                 }
                 thread::sleep(Duration::from_millis(12));
             }
@@ -111,7 +111,7 @@ mod imp {
             };
             let locked = unsafe { GlobalLock(memory) };
             if locked.is_null() {
-                return Err("Could not prepare the clipboard".into());
+                return Err("کلیپ‌بورد آماده نشد".into());
             }
             unsafe {
                 std::ptr::copy_nonoverlapping(bytes.as_ptr(), locked as *mut u8, bytes.len());
@@ -277,7 +277,7 @@ mod imp {
         let exclude =
             unsafe { RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")) };
         if exclude == 0 {
-            return Err("Could not prepare the clipboard".into());
+            return Err("کلیپ‌بورد آماده نشد".into());
         }
         let marker = ClipboardData::bytes(exclude, &[0])?;
 
@@ -408,7 +408,7 @@ mod imp {
         if pb.writeObjects(&arr) {
             Ok(())
         } else {
-            Err("Could not restore clipboard contents".into())
+            Err("محتوای قبلی کلیپ‌بورد برنگشت".into())
         }
     }
 
@@ -419,7 +419,7 @@ mod imp {
         if pb.setString_forType(&ns, unsafe { NSPasteboardTypeString }) {
             Ok(())
         } else {
-            Err("Could not copy text to the clipboard".into())
+            Err("متن در کلیپ‌بورد کپی نشد".into())
         }
     }
 
@@ -431,7 +431,7 @@ mod imp {
             .any(|&kc| CGEventSource::key_state(CGEventSourceStateID::CombinedSessionState, kc))
         {
             if Instant::now() >= deadline {
-                return Err("Keys not released. The phrase is in the menu history.".into());
+                return Err("کلیدها رها نشدند. عبارت در تاریخچهٔ منو است.".into());
             }
             thread::sleep(Duration::from_millis(8));
         }
@@ -440,18 +440,18 @@ mod imp {
 
     fn post_cmd_v(target_pid: WindowTarget) -> Result<(), String> {
         if current_target() != Some(target_pid) {
-            return Err("Active window changed. The phrase is in the menu history.".into());
+            return Err("پنجرهٔ فعال عوض شد. عبارت در تاریخچهٔ منو است.".into());
         }
         let source = CGEventSource::new(CGEventSourceStateID::Private)
             .or_else(|| CGEventSource::new(CGEventSourceStateID::HIDSystemState));
         let cmd_down = CGEvent::new_keyboard_event(source.as_deref(), KVK_COMMAND, true)
-            .ok_or("Could not create Command event")?;
+            .ok_or("فرمان چسباندن ساخته نشد")?;
         let v_down = CGEvent::new_keyboard_event(source.as_deref(), KVK_ANSI_V, true)
-            .ok_or("Could not create V key-press event")?;
+            .ok_or("فرمان چسباندن ساخته نشد")?;
         let v_up = CGEvent::new_keyboard_event(source.as_deref(), KVK_ANSI_V, false)
-            .ok_or("Could not create V key-release event")?;
+            .ok_or("فرمان چسباندن ساخته نشد")?;
         let cmd_up = CGEvent::new_keyboard_event(source.as_deref(), KVK_COMMAND, false)
-            .ok_or("Could not create Command release event")?;
+            .ok_or("فرمان چسباندن ساخته نشد")?;
 
         CGEvent::set_flags(Some(&cmd_down), CGEventFlags::MaskCommand);
         CGEvent::set_flags(Some(&v_down), CGEventFlags::MaskCommand);
@@ -478,19 +478,19 @@ mod imp {
 
     fn paste(text: &str, target_pid: WindowTarget) -> Result<(), String> {
         if target_pid <= 0 {
-            return Err("No active window. The phrase is in the menu history.".into());
+            return Err("پنجرهٔ فعالی نیست. عبارت در تاریخچهٔ منو است.".into());
         }
         if !is_accessibility_trusted() {
-            return Err("No Accessibility permission. The phrase is in the menu history.".into());
+            return Err("مجوز دسترس‌پذیری داده نشده است. عبارت در تاریخچهٔ منو است.".into());
         }
         wait_for_modifiers()?;
         if current_target() != Some(target_pid) {
-            return Err("Active window changed. The phrase is in the menu history.".into());
+            return Err("پنجرهٔ فعال عوض شد. عبارت در تاریخچهٔ منو است.".into());
         }
 
         let pb = NSPasteboard::generalPasteboard();
         if pb.accessBehavior() == NSPasteboardAccessBehavior::AlwaysDeny {
-            return Err("Clipboard access denied. The phrase is in the menu history.".into());
+            return Err("دسترسی به کلیپ‌بورد رد شد. عبارت در تاریخچهٔ منو است.".into());
         }
         let previous = snapshot_pasteboard(&pb);
 
@@ -507,7 +507,7 @@ mod imp {
         let items = NSArray::from_slice(&item_ref);
         if !pb.writeObjects(&items) {
             let _ = restore_pasteboard(&pb, &previous);
-            return Err("Could not write text to the clipboard.".into());
+            return Err("متن در کلیپ‌بورد نوشته نشد.".into());
         }
         let sequence = pb.changeCount();
 

@@ -253,9 +253,9 @@ pub fn hotkey_keycaps(binding: &HotkeyBinding) -> Vec<String> {
 /// Короткие подписи режима активации для компактного сегментного переключателя.
 pub fn trigger_mode_segment_label(mode: TriggerMode) -> &'static str {
     match mode {
-        TriggerMode::Hybrid => "Hybrid",
-        TriggerMode::PushToTalk => "Hold",
-        TriggerMode::Toggle => "Toggle",
+        TriggerMode::Hybrid => "ترکیبی",
+        TriggerMode::PushToTalk => "نگه‌داشتن",
+        TriggerMode::Toggle => "روشن/خاموش",
     }
 }
 

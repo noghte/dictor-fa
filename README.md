@@ -1,41 +1,63 @@
-# Dictor-FA : Offline Persian Speech-to-Text with Rust (تبدیل گفتار به متن فارسی آفلاین)
+# دیکتور فارسی برای مک — Dictor-FA, Mac edition
 
-[![Rust](https://img.shields.io/badge/Made%20with-Rust-orange.svg)](#)
-[![Engine: tinyasr](https://img.shields.io/badge/Model-tinyasr%20(Zipformer2%20en--fa)-blue.svg)](#model-and-stack)
-[![VAD: Silero VAD](https://img.shields.io/badge/VAD-Silero%20VAD-green.svg)](#model-and-stack)
-[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6.svg)](#download-and-run)
-[![Latest Release](https://img.shields.io/github/v/release/Nassami1/dictor-fa?label=Release&color=2563EB)](https://github.com/Nassami1/dictor-fa/releases/latest)
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-brightgreen.svg)](LICENSE)
+<div dir="rtl">
 
- <img width="2000" height="1828" alt="Collage" src="https://github.com/user-attachments/assets/d581e205-e19a-462a-aa06-522b60162040" />
+دیکتهٔ فارسی کاملاً آفلاین برای مک‌های دارای تراشهٔ اپل، با رابط کاربری فارسی و راست‌به‌چپ.
 
+### نصب روی مک
 
-[▶ تماشای ویدیوی معرفی و آموزشی](https://nassami1.github.io/dictor-fa-site/)
+۱. در Terminal این دو فرمان را اجرا کنید:
 
+</div>
 
-**Dictor-FA** is a completely **offline Persian and English dictation app for Windows 10/11 x64**, written in pure Rust. Hold a key, speak, release the key, and the recognized text is pasted into any focused text field — Notepad, Telegram, web browsers, ChatGPT, Obsidian, terminals, and more. It does not require Python, Electron, FFmpeg, a local server, a GPU, network access, or administrator rights.
+```bash
+git clone https://github.com/payman21/dictor-fa.git
+bash dictor-fa/build-mac.sh
+```
 
-Dictor-FA یک برنامه‌ی دیکته فارسی و انگلیسی کاملاً آفلاین برای ویندوز ۱۰/۱۱ نسخه ۶۴ بیتی است که با زبان Rust خالص نوشته شده است. یک کلید را نگه دارید، صحبت کنید، کلید را رها کنید و متن شناسایی شده در هر فیلد متنی متمرکز - Notepad، Telegram، مرورگرهای وب، ChatGPT، Obsidian، ترمینال‌ها و موارد دیگر - جایگذاری می‌شود. این برنامه نیازی به پایتون، Electron، FFmpeg، سرور محلی، GPU، دسترسی به شبکه یا حقوق مدیر ندارد.
+<div dir="rtl">
 
-مدل tinyasr (en-fa، Zipformer2، پارامترهای ۶۰M، int4) شامل علائم نگارشی و حروف بزرگ داخلی و Silero VAD در یک فایل اجرایی واحد با حجم تقریبی ۳۶ مگابایت تعبیه شده‌اند.
+۲. دسترسی‌های میکروفون و «دسترس‌پذیری» (Accessibility) را بدهید.
 
-The **[tinyasr](https://github.com/dkaraush/tinyasr) (`en-fa`, Zipformer2, 60M parameters, `int4`)** model, including built-in punctuation and capitalization, and **Silero VAD** are embedded in a single executable of approximately 36 MB.
+۳. در هر کادر متنی، کلیدهای Option و Command سمت چپ را نگه دارید، صحبت کنید و رها کنید.
 
-<p align="center">
-  <sub>
-    Latest release: <a href="https://github.com/Nassami1/dictor-fa/releases/latest"><img src="https://img.shields.io/github/v/release/Nassami1/dictor-fa?display_name=tag&amp;label=latest&amp;color=2563EB" alt="Latest release" valign="middle" /></a> ·
-    All files: <a href="https://github.com/Nassami1/dictor-fa/releases/latest">GitHub Releases</a> ·
-    <a href="https://github.com/Nassami1/dictor-fa/releases/latest/download/SHA256SUMS.txt"><code>SHA256SUMS.txt</code></a>
-  </sub>
-</p>
+اگر فایل dmg را از بخش Releases دریافت کرده‌اید، برنامه با حساب توسعه‌دهندهٔ اپل امضا نشده است. بار اول در System Settings → Privacy & Security گزینهٔ Open Anyway را بزنید.
+
+### سازندگان
+
+- برنامهٔ اصلی و نسخهٔ مک آن: [sefga/dictor-tinyasr](https://github.com/sefga/dictor-tinyasr) (Mikhail Sokolskii و همکاران TinyASR Desktop)
+- سازگارسازی برای فارسی: [Nassami1/dictor-fa](https://github.com/Nassami1/dictor-fa)
+- موتور و مدل تشخیص گفتار: [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr)
+- رابط فارسی مک و رفع خطاهای ساخت: [payman21](https://github.com/payman21)
+
+</div>
+
+## Install on a Mac
+
+Offline Persian dictation for Apple Silicon Macs, with a Persian right-to-left interface.
+
+1. Run the two commands above in Terminal. The script installs Apple's Command Line Tools and Rust if they are missing.
+2. Allow Microphone and Accessibility access.
+3. In any text field, hold the left Option and left Command keys, speak, then release.
+
+A downloaded `.dmg` is not notarized by Apple: on first launch, choose **Open Anyway** in System Settings → Privacy & Security.
+
+## Credits
+
+- Original app, including the macOS version: [sefga/dictor-tinyasr](https://github.com/sefga/dictor-tinyasr) (Mikhail Sokolskii and TinyASR Desktop Contributors)
+- Persian adaptation: [Nassami1/dictor-fa](https://github.com/Nassami1/dictor-fa)
+- Speech recognition engine and model: [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr)
+- Persian Mac interface and build fixes: [payman21](https://github.com/payman21)
 
 ---
+
+The rest of this page is the Windows documentation from Nassami1/dictor-fa. Its download links point to that project.
 
 ## Download and run
 
 - **Setup installer (recommended):** [`dictor-fa-setup-0.3.1.exe`](https://github.com/Nassami1/dictor-fa/releases/latest/download/dictor-fa-setup-0.3.1.exe) — installs per user into `%LOCALAPPDATA%\Programs\dictor-fa`, **without administrator rights**. It creates a Start Menu shortcut, offers an optional Desktop shortcut and an optional autostart task. Because the build is unsigned, Windows SmartScreen may display a warning: choose **More info → Run anyway**.
 - **Portable version:** [`dictor-fa.exe`](https://github.com/Nassami1/dictor-fa/releases/latest/download/dictor-fa.exe) — no installation, no DLL files, just run it. A mirror is available in this repository at [`dist/dictor-fa.exe`](dist/dictor-fa.exe).
-- **macOS:** This fork focuses on Windows. The macOS build can be produced from the upstream source (`sefga/dictor-tinyasr`); see [Build from source](#build-from-source).
+- **macOS:** See [Install on a Mac](#install-on-a-mac).
 
 
 نصب‌کننده‌ی ست‌آپ (توصیه‌شده): dictor-fa-setup-0.3.1.exe — برای هر کاربر در  بدون دسترسی مدیر، نصب می‌شود. این برنامه یک میانبر در منوی استارت ایجاد می‌کند، یک میانبر دسکتاپ اختیاری و یک وظیفه‌ی شروع خودکار اختیاری ارائه می‌دهد. از آنجایی که این نسخه امضا نشده است، Windows SmartScreen ممکن است هشداری را نمایش دهد: اطلاعات بیشتر → به هر حال اجرا را انتخاب کنید.
@@ -122,11 +144,9 @@ The generated installer is written to `installer\Output\`.
 
 ### macOS
 
-This fork's release pipeline focuses on Windows. A macOS build can be produced from the upstream Apple Silicon source:
+To build and install on an Apple Silicon Mac, run `bash build-mac.sh`. To make a `.dmg`:
 
 ```bash
-cargo clippy --no-deps --all-targets --locked -- -D warnings
-cargo test --release --locked
 bash scripts/build-macos-app.sh --package
 ```
 

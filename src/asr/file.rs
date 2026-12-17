@@ -41,7 +41,7 @@ pub(crate) fn transcribe_with_words(
     let mut words: Vec<Word> = Vec::new();
     let words_out = transcribe_words(models, path, language, low_cpu, &cancel, &mut words)?;
     if words_out.is_none() {
-        return Err("Recognition cancelled.".into());
+        return Err("رونویسی لغو شد.".into());
     }
     if srt {
         Ok(format_srt(&words))
@@ -122,7 +122,7 @@ fn transcribe_impl(
     if cancel.load(Ordering::Acquire) {
         return Ok(None);
     }
-    let file = File::open(path).map_err(|error| format!("Could not open file: {error}"))?;
+    let file = File::open(path).map_err(|error| format!("فایل باز نشد: {error}"))?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
@@ -130,15 +130,15 @@ fn transcribe_impl(
     }
     let mut format = symphonia::default::get_probe()
         .probe(&hint, stream, FormatOptions::default(), Default::default())
-        .map_err(|error| format!("Audio file unsupported or damaged: {error}"))?;
+        .map_err(|error| format!("فایل صوتی پشتیبانی نمی‌شود یا خراب است: {error}"))?;
     let track = format
         .default_track(TrackType::Audio)
-        .ok_or("No audio track in this file.")?;
+        .ok_or("این فایل صدا ندارد.")?;
     let params = track
         .codec_params
         .as_ref()
         .and_then(|params| params.audio())
-        .ok_or("Audio codec could not be determined.")?;
+        .ok_or("نوع کدک صدا مشخص نشد.")?;
     let track_id = track.id;
     let start = track.start_ts.get();
     let duration = track
@@ -150,7 +150,7 @@ fn transcribe_impl(
     codecs.register_audio_decoder_at_tier::<OpusDecoder>(Tier::Fallback);
     let mut decoder = codecs
         .make_audio_decoder(params, &AudioDecoderOptions::default())
-        .map_err(|error| format!("Unsupported audio codec: {error}"))?;
+        .map_err(|error| format!("کدک صدا پشتیبانی نمی‌شود: {error}"))?;
 
     let mut session = speech_session(models, language, low_cpu);
     let mut result = String::new();
@@ -171,7 +171,7 @@ fn transcribe_impl(
     while !cancel.load(Ordering::Acquire) {
         let Some(packet) = format
             .next_packet()
-            .map_err(|error| format!("Could not read audio track: {error}"))?
+            .map_err(|error| format!("صدا خوانده نشد: {error}"))?
         else {
             if let Some((_, resampler)) = &mut filter {
                 progress(99);
@@ -185,11 +185,11 @@ fn transcribe_impl(
         }
         let audio = decoder
             .decode(&packet)
-            .map_err(|error| format!("Could not decode audio: {error}"))?;
+            .map_err(|error| format!("صدا رمزگشایی نشد: {error}"))?;
         let rate = audio.spec().rate();
         let channels = audio.spec().channels().count();
         if !(1..=32).contains(&channels) || !(8_000..=384_000).contains(&rate) {
-            return Err("Only 1-32 channels at 8-384 kHz are supported.".into());
+            return Err("فقط ۱ تا ۳۲ کانال با ۸ تا ۳۸۴ کیلوهرتز پشتیبانی می‌شود.".into());
         }
         if filter
             .as_ref()

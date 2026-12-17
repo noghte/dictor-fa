@@ -37,13 +37,13 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-echo "==> Building release binary (dictor)..."
+echo "==> Building release binary (dictor-fa)..."
 if [ -n "$BUILD_TARGET" ]; then
   cargo build --release --locked --target "$BUILD_TARGET"
-  BIN_PATH="$ROOT_DIR/target/$BUILD_TARGET/release/dictor"
+  BIN_PATH="$ROOT_DIR/target/$BUILD_TARGET/release/dictor-fa"
 else
   cargo build --release --locked
-  BIN_PATH="$ROOT_DIR/target/release/dictor"
+  BIN_PATH="$ROOT_DIR/target/release/dictor-fa"
 fi
 
 echo "==> Staging Dictor.app..."
@@ -54,6 +54,11 @@ cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/dictor"
 chmod 755 "$APP_DIR/Contents/MacOS/dictor"
 cp "$ROOT_DIR/assets/macos/Info.plist" "$APP_DIR/Contents/Info.plist"
 cp "$ROOT_DIR/assets/macos/Dictor.icns" "$APP_DIR/Contents/Resources/Dictor.icns"
+mkdir -p "$APP_DIR/Contents/Resources/fa.lproj"
+cat > "$APP_DIR/Contents/Resources/fa.lproj/InfoPlist.strings" <<'STRINGS'
+"CFBundleDisplayName" = "دیکتور";
+"NSMicrophoneUsageDescription" = "دیکتور برای تبدیل گفتار شما به متن، روی همین مک و بدون اینترنت، به میکروفون نیاز دارد.";
+STRINGS
 
 # Поддерживаем CFBundleShortVersionString в Info.plist в актуальном состоянии из Cargo.toml
 CARGO_PKG_VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$ROOT_DIR/Cargo.toml" | head -n 1)"
