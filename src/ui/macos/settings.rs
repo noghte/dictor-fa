@@ -1,11 +1,8 @@
 use std::cell::RefCell;
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Sender, unbounded};
+use crossbeam_channel::Sender;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -17,24 +14,19 @@ use objc2_app_kit::{
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString};
 
 use crate::audio::capture::{AudioInputDeviceInfo, list_input_devices};
-use crate::hotkey::binding::{HotkeyBinding, ModifierKey, TriggerMode, VK_ESCAPE, is_modifier_vk};
-use crate::hotkey::macos_tap::{MacosEventTap, open_accessibility_settings};
 use crate::storage::config::{UserConfig};
 use crate::ui::macos::widgets::{
-    DictorBadgeView, DictorButtonView, DictorCardView, DictorDropView, DictorKeycapsView,
-    DictorMeterView, DictorProgressView, DictorSegmentedView, DictorSelectorView, DictorSwitchView,
+    DictorBadgeView, DictorButtonView, DictorCardView, DictorDropView,
+    DictorMeterView, DictorProgressView, DictorSelectorView, DictorSwitchView,
     DictorTextBoxBgView, mirror_subviews,
     MacButtonStyle, MacIconKind, add_label, add_styled_label, current_palette, rect,
     style_window_chrome,
 };
 use crate::ui::theme::{
-    SettingsLayoutMetrics, hotkey_keycaps, smooth_level,
-    trigger_mode_segment_label,
+    SettingsLayoutMetrics, smooth_level,
 };
 use crate::update::UpdateStatus;
 
-pub static HOTKEY_CAPTURE_RX: Mutex<Option<crossbeam_channel::Receiver<(u32, bool)>>> =
-    Mutex::new(None);
 
 #[derive(Clone, Debug)]
 pub enum SettingsAction {
@@ -56,12 +48,6 @@ struct SettingsState {
     devices: Vec<AudioInputDeviceInfo>,
     mic_testing: bool,
     mic_level_smooth: f32,
-    capturing_hotkey: bool,
-    capture_held_mods: BTreeSet<ModifierKey>,
-    capture_peak_mods: BTreeSet<ModifierKey>,
-    capture_any_key_down: bool,
-    last_ax_trusted: Option<bool>,
-    last_ax_open_at: Option<Instant>,
     update_status: UpdateStatus,
     action_tx: Sender<SettingsAction>,
     wake: crate::ui::macos::WakeHandle,
@@ -69,11 +55,6 @@ struct SettingsState {
 
     window: Retained<NSWindow>,
     lbl_banner: Retained<NSTextField>,
-    lbl_ax_status: Retained<NSTextField>,
-    btn_ax_open: Retained<DictorButtonView>,
-    keycaps_view: Retained<DictorKeycapsView>,
-    btn_hotkey: Retained<DictorButtonView>,
-    seg_mode: Retained<DictorSegmentedView>,
     lbl_dictate_status: Retained<NSTextField>,
     dictate_view: Retained<NSTextView>,
     sel_mic: Retained<DictorSelectorView>,
@@ -116,28 +97,14 @@ define_class!(
 
         #[unsafe(method(windowDidBecomeKey:))]
         fn window_did_become_key(&self, _notification: &NSNotification) {
-            let _ = MacosEventTap::refresh_trust();
             if let Some(st_rc) = self.ivars().state.borrow().as_ref()
-                && let Ok(mut st) = st_rc.try_borrow_mut()
+                && let Ok(st) = st_rc.try_borrow()
             {
                 let palette = current_palette(st.mtm);
                 style_window_chrome(&st.window, &palette);
-                sync_ax_status(&mut st);
             }
         }
 
-        #[unsafe(method(windowDidResignKey:))]
-        fn window_did_resign_key(&self, _notification: &NSNotification) {
-            if let Some(st_rc) = self.ivars().state.borrow().as_ref()
-                && let Ok(mut st) = st_rc.try_borrow_mut()
-                && st.capturing_hotkey
-            {
-                st.capturing_hotkey = false;
-                MacosEventTap::set_capture_channel(None);
-                let _ = HOTKEY_CAPTURE_RX.lock().map(|mut g| *g = None);
-                reset_hotkey_labels(&st);
-            }
-        }
     }
 
     impl SettingsTarget {
@@ -223,107 +190,19 @@ impl SettingsWindow {
 
         let state_slot: SharedSettingsState = Rc::new(RefCell::new(None));
 
-        // Шапка с логотипом-волной и адаптивным статусом Accessibility
         let badge = DictorBadgeView::new(rect(pad, 12.0, 32.0, 32.0), mtm);
         content.addSubview(&badge);
         add_styled_label(&content, "دیکتور", rect(pad + 42.0, 9.0, 200.0, 20.0), 15.5, true, false, false, mtm);
         let lbl_banner = add_styled_label(&content, "", rect(pad + 42.0, 29.0, cw - 42.0, 16.0), 11.5, false, true, false, mtm);
 
-        let lbl_ax_status = add_styled_label(&content, "", rect(pad, 50.0, 290.0, 26.0), 11.0, false, true, true, mtm);
-        let slot_ax = state_slot.clone();
-        let btn_ax_open = DictorButtonView::new(
-            rect(pad + cw - 134.0, 49.0, 134.0, 26.0),
-            "تنظیم دسترسی…",
-            MacButtonStyle::Secondary,
-            None,
-            Box::new(move || {
-                let now = Instant::now();
-                let mut should_open = true;
-                if let Some(st_rc) = slot_ax.borrow().as_ref()
-                    && let Ok(mut st) = st_rc.try_borrow_mut()
-                {
-                    if let Some(prev) = st.last_ax_open_at
-                        && now.duration_since(prev) < Duration::from_millis(1500)
-                    {
-                        should_open = false;
-                    } else {
-                        st.last_ax_open_at = Some(now);
-                    }
-                }
-                if should_open {
-                    open_accessibility_settings();
-                }
-            }),
-            mtm,
-        );
-        content.addSubview(&btn_ax_open);
-
+        add_styled_label(&content, "صدا و تاریخچهٔ دیکته در فایل ذخیره نمی‌شوند.", rect(pad, 50.0, cw, 26.0), 12.0, false, true, true, mtm);
         // Карточка 1: Диктовка
         let card1 = DictorCardView::new(rect(pad, 82.0, cw, 110.0), r_card, mtm);
         content.addSubview(&card1);
         add_styled_label(&card1, "دیکته", rect(12.0, 8.0, 200.0, 16.0), 11.0, true, true, false, mtm);
 
-        add_styled_label(&card1, "کلید", rect(12.0, 32.0, 68.0, 24.0), 13.0, false, true, false, mtm);
-        let keycaps_view = DictorKeycapsView::new(
-            rect(86.0, 29.0, 224.0, 28.0),
-            hotkey_keycaps(&initial_config.hotkey),
-            mtm,
-        );
-        card1.addSubview(&keycaps_view);
-
-        let slot_hk = state_slot.clone();
-        let btn_hotkey = DictorButtonView::new(
-            rect(cw - 110.0, 29.0, 98.0, 28.0),
-            "تغییر…",
-            MacButtonStyle::Secondary,
-            None,
-            Box::new(move || {
-                if let Some(st_rc) = slot_hk.borrow().as_ref() {
-                    let mut st = st_rc.borrow_mut();
-                    if !st.capturing_hotkey {
-                        st.capturing_hotkey = true;
-                        st.capture_held_mods.clear();
-                        st.capture_peak_mods.clear();
-                        st.capture_any_key_down = false;
-                        let (tx, rx) = unbounded();
-                        MacosEventTap::set_capture_channel(Some(tx));
-                        let _ = HOTKEY_CAPTURE_RX.lock().map(|mut g| *g = Some(rx));
-                        st.btn_hotkey.set_title("لغو (Esc)");
-                        st.keycaps_view.set_caps(Vec::new(), true);
-                    } else {
-                        st.capturing_hotkey = false;
-                        MacosEventTap::set_capture_channel(None);
-                        let _ = HOTKEY_CAPTURE_RX.lock().map(|mut g| *g = None);
-                        reset_hotkey_labels(&st);
-                    }
-                }
-            }),
-            mtm,
-        );
-        card1.addSubview(&btn_hotkey);
-
-        add_styled_label(&card1, "حالت", rect(12.0, 67.0, 68.0, 24.0), 13.0, false, true, false, mtm);
-        let slot_mode = state_slot.clone();
-        let mode_labels = TriggerMode::all()
-            .into_iter()
-            .map(|m| trigger_mode_segment_label(m).to_string())
-            .collect();
-        let seg_mode = DictorSegmentedView::new(
-            rect(86.0, 64.0, cw - 98.0, 30.0),
-            mode_labels,
-            0,
-            Box::new(move |idx| {
-                if let Some(rc) = slot_mode.borrow().as_ref() {
-                    let mut st = rc.borrow_mut();
-                    if let Some(&mode) = TriggerMode::all().get(idx) {
-                        st.config.trigger_mode = mode;
-                        emit_config_update(&st);
-                    }
-                }
-            }),
-            mtm,
-        );
-        card1.addSubview(&seg_mode);
+        add_styled_label(&card1, "از منوی دیکتور «شروع دیکته» را انتخاب کنید.", rect(12.0, 32.0, cw - 24.0, 24.0), 13.0, false, true, false, mtm);
+        add_styled_label(&card1, "با پایان دیکته متن کپی می‌شود. با ⌘V آن را بچسبانید.", rect(12.0, 65.0, cw - 24.0, 24.0), 13.0, false, true, false, mtm);
 
         // Карточка 2: Микрофон
         let card2 = DictorCardView::new(rect(pad, 202.0, cw, 96.0), r_card, mtm);
@@ -337,8 +216,11 @@ impl SettingsWindow {
             "پیش‌فرض سیستم",
             Box::new(move |view, event| {
                 if let Some(st_rc) = slot_mic.borrow().as_ref() {
-                    let st = st_rc.borrow();
-                    let menu = build_mic_menu(&st, &target_mic, st.mtm);
+                    // The popup synchronously calls on_select_mic, which mutably borrows state.
+                    let menu = {
+                        let st = st_rc.borrow();
+                        build_mic_menu(&st, &target_mic, st.mtm)
+                    };
                     NSMenu::popUpContextMenu_withEvent_forView(&menu, event, view);
                 }
             }),
@@ -608,23 +490,12 @@ impl SettingsWindow {
             devices: list_input_devices(),
             mic_testing: false,
             mic_level_smooth: 0.0,
-            capturing_hotkey: false,
-            capture_held_mods: BTreeSet::new(),
-            capture_peak_mods: BTreeSet::new(),
-            capture_any_key_down: false,
-            last_ax_trusted: None,
-            last_ax_open_at: None,
             update_status: UpdateStatus::Idle,
             action_tx,
             wake,
             mtm,
             window: window.clone(),
             lbl_banner,
-            lbl_ax_status,
-            btn_ax_open,
-            keycaps_view,
-            btn_hotkey,
-            seg_mode,
             lbl_dictate_status,
             dictate_view,
             sel_mic,
@@ -661,7 +532,6 @@ impl SettingsWindow {
     }
 
     pub fn show(&self, config: &UserConfig) {
-        let _ = MacosEventTap::refresh_trust();
         style_window_chrome(&self.window, &current_palette(self.mtm));
         {
             let mut st = self.state.borrow_mut();
@@ -676,22 +546,15 @@ impl SettingsWindow {
     }
 
     pub fn hide(&self) {
-        self.stop_capture_and_test();
+        self.stop_mic_test();
         self.window.orderOut(None);
     }
 
-    pub fn refresh_accessibility_status(&self) {
-        if let Ok(mut st) = self.state.try_borrow_mut() {
-            sync_ax_status(&mut st);
-        }
-    }
 
     pub fn set_mic_level(&self, level: f32) {
         let mut st = self.state.borrow_mut();
-        if st.mic_testing {
-            st.mic_level_smooth = smooth_level(st.mic_level_smooth, level);
-            st.meter_mic.set_level(st.mic_level_smooth, true);
-        }
+        st.mic_level_smooth = smooth_level(st.mic_level_smooth, level);
+        st.meter_mic.set_level(st.mic_level_smooth, true);
     }
 
     pub fn set_mic_test_stopped(&self) {
@@ -726,14 +589,8 @@ impl SettingsWindow {
         sync_update_controls(&st);
     }
 
-    fn stop_capture_and_test(&self) {
+    fn stop_mic_test(&self) {
         let mut st = self.state.borrow_mut();
-        if st.capturing_hotkey {
-            st.capturing_hotkey = false;
-            MacosEventTap::set_capture_channel(None);
-            let _ = HOTKEY_CAPTURE_RX.lock().map(|mut g| *g = None);
-            reset_hotkey_labels(&st);
-        }
         if st.mic_testing {
             st.mic_testing = false;
             st.mic_level_smooth = 0.0;
@@ -744,67 +601,6 @@ impl SettingsWindow {
         }
     }
 
-    pub fn poll_hotkey_capture(&self, rx: &mut Option<crossbeam_channel::Receiver<(u32, bool)>>) {
-        let Some(receiver) = rx.as_ref() else {
-            return;
-        };
-        let mut finished = false;
-        while let Ok((vk, is_down)) = receiver.try_recv() {
-            let mut st = self.state.borrow_mut();
-            if !st.capturing_hotkey {
-                finished = true;
-                break;
-            }
-            if is_down && vk == VK_ESCAPE {
-                st.capturing_hotkey = false;
-                reset_hotkey_labels(&st);
-                finished = true;
-                break;
-            }
-            if let Some(m) = ModifierKey::from_vk(vk) {
-                if is_down {
-                    st.capture_held_mods.insert(m);
-                    st.capture_peak_mods.insert(m);
-                    st.capture_any_key_down = true;
-                } else {
-                    st.capture_held_mods.remove(&m);
-                    if st.capture_held_mods.is_empty() && st.capture_any_key_down {
-                        let new_binding = HotkeyBinding {
-                            modifiers: st.capture_peak_mods.iter().copied().collect(),
-                            key: None,
-                        }
-                        .normalized();
-                        if new_binding.is_valid() {
-                            st.config.hotkey = new_binding;
-                            emit_config_update(&st);
-                        }
-                        st.capturing_hotkey = false;
-                        reset_hotkey_labels(&st);
-                        finished = true;
-                        break;
-                    }
-                }
-            } else if is_down && !is_modifier_vk(vk) {
-                let new_binding = HotkeyBinding {
-                    modifiers: st.capture_held_mods.iter().copied().collect(),
-                    key: Some(vk),
-                }
-                .normalized();
-                if new_binding.is_valid() {
-                    st.config.hotkey = new_binding;
-                    emit_config_update(&st);
-                }
-                st.capturing_hotkey = false;
-                reset_hotkey_labels(&st);
-                finished = true;
-                break;
-            }
-        }
-        if finished {
-            MacosEventTap::set_capture_channel(None);
-            *rx = None;
-        }
-    }
 }
 
 impl Drop for SettingsWindow {
@@ -869,60 +665,8 @@ fn emit_config_update(st: &SettingsState) {
     st.wake.post();
 }
 
-fn reset_hotkey_labels(st: &SettingsState) {
-    st.btn_hotkey.set_title("تغییر…");
-    st.keycaps_view
-        .set_caps(hotkey_keycaps(&st.config.hotkey), false);
-}
-
-fn sync_ax_status(st: &mut SettingsState) {
-    let trusted = MacosEventTap::is_trusted_cached();
-    if st.last_ax_trusted == Some(trusted) {
-        return;
-    }
-    st.last_ax_trusted = Some(trusted);
-    if trusted {
-        st.lbl_ax_status.setStringValue(&NSString::from_str(
-            "دسترس‌پذیری فعال است؛ دیکته در همهٔ برنامه‌ها کار می‌کند.",
-        ));
-        st.lbl_ax_status
-            .setTextColor(Some(&NSColor::systemGreenColor()));
-        st.btn_ax_open.setHidden(true);
-    } else {
-        st.lbl_ax_status.setStringValue(&NSString::from_str(
-            "مجوز «دسترس‌پذیری» لازم است. اگر روشن است، خاموش و دوباره روشن کنید.",
-        ));
-        st.lbl_ax_status
-            .setTextColor(Some(&NSColor::systemOrangeColor()));
-        st.btn_ax_open.setHidden(false);
-    }
-}
-
 fn sync_controls_from_state(st: &mut SettingsState) {
-    let banner_text = if st.config.first_run_completed {
-        format!(
-            "دیکتهٔ آفلاین • در هر کادر متنی {} را بزنید",
-            st.config.hotkey.display_label()
-        )
-    } else {
-        format!(
-            "{} را نگه دارید، یا برای حالت آزاد کوتاه بزنید",
-            st.config.hotkey.display_label()
-        )
-    };
-    st.lbl_banner
-        .setStringValue(&NSString::from_str(&banner_text));
-    st.keycaps_view
-        .set_caps(hotkey_keycaps(&st.config.hotkey), st.capturing_hotkey);
-
-    sync_ax_status(st);
-
-    let mode_idx = TriggerMode::all()
-        .iter()
-        .position(|&m| m == st.config.trigger_mode)
-        .unwrap_or(0);
-    st.seg_mode.set_selected(mode_idx);
-
+    st.lbl_banner.setStringValue(&NSString::from_str("دیکتهٔ آفلاین با میکروفون"));
     st.sel_mic.set_title(&selected_mic_label(st));
 
     st.sw_live.set_checked(st.config.show_live_text);

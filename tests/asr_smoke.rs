@@ -180,8 +180,12 @@ fn embedded_worker_streams_and_finalizes_speech() {
             let _ = tx.send(event);
         }),
     );
+    #[cfg(target_os = "windows")]
     let disposable = std::env::temp_dir().join(format!("tinyasr-fixture-{}", std::process::id()));
+    #[cfg(target_os = "windows")]
     let recording = Recording::new(&disposable);
+    #[cfg(target_os = "macos")]
+    let recording = Recording::in_memory();
     let mut writer = RecordingWriter::create(recording.clone()).expect("create wav spool");
     worker.send(AsrCommand::StartSession {
         session_id: 1,
@@ -226,7 +230,9 @@ fn embedded_worker_streams_and_finalizes_speech() {
     );
     assert!(text.to_lowercase().contains(&expected.to_lowercase()));
     drop(worker);
+    #[cfg(target_os = "windows")]
     std::fs::remove_file(recording.path()).expect("clean sound fixture");
+    #[cfg(target_os = "windows")]
     std::fs::remove_dir(disposable).expect("clean sound fixture directory");
 }
 
@@ -258,7 +264,10 @@ fn concurrent_file_import_and_dictation_do_not_block_each_other() {
         cancel: cancel_first,
     });
 
+    #[cfg(target_os = "windows")]
     let recording = Recording::new(&dir);
+    #[cfg(target_os = "macos")]
+    let recording = Recording::in_memory();
     let mut writer = RecordingWriter::create(recording.clone()).expect("create wav spool");
     writer.append(&vec![0.0_f32; 8_000]).expect("append PCM");
     writer.finish().expect("finalize WAV");
@@ -318,7 +327,7 @@ fn concurrent_file_import_and_dictation_do_not_block_each_other() {
             other => panic!("expected immediate rejection before active file finished, got {other:?}"),
         }
     };
-    assert!(reject_err.contains("уже обрабатывается"));
+    assert!(reject_err.contains("یک فایل در حال پردازش است"));
 
     cancel_second.store(true, Ordering::Release);
     loop {
@@ -347,7 +356,10 @@ fn concurrent_file_import_and_dictation_do_not_block_each_other() {
 
     // 3. Обратный порядок: пока активна открытая сессия диктовки, импорт файла
     // стартует и завершается до остановки диктовки, не прерывая её.
+    #[cfg(target_os = "windows")]
     let active_recording = Recording::new(&dir);
+    #[cfg(target_os = "macos")]
+    let active_recording = Recording::in_memory();
     let mut active_writer =
         RecordingWriter::create(active_recording.clone()).expect("create open dictation wav");
     active_writer

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSAlert, NSApplication, NSApplicationActivationPolicy};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString, NSTimer};
 
@@ -63,14 +63,11 @@ pub fn sync_dock_visibility(any_window_visible: bool, mtm: MainThreadMarker) {
     });
 }
 
-struct TimerDriverIvars {
-    ax_ticks: Cell<u32>,
-}
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = TimerDriverIvars]
+    #[ivars = ()]
     struct TimerDriver;
 
     unsafe impl NSObjectProtocol for TimerDriver {}
@@ -87,14 +84,11 @@ define_class!(
                 NSApplication::sharedApplication(mtm).terminate(None);
                 return;
             }
-            let count = self.ivars().ax_ticks.get().wrapping_add(1);
-            self.ivars().ax_ticks.set(count);
-            let check_ax = count.is_multiple_of(30);
             COORDINATOR.with(|slot| {
                 if let Ok(mut guard) = slot.try_borrow_mut()
                     && let Some(app) = guard.as_mut()
                 {
-                    app.on_tick_macos(check_ax);
+                    app.on_tick_macos();
                 }
             });
         }
@@ -103,21 +97,19 @@ define_class!(
 
 impl TimerDriver {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(TimerDriverIvars {
-            ax_ticks: Cell::new(0),
-        });
+        let this = Self::alloc(mtm).set_ivars(());
         unsafe { msg_send![super(this), init] }
     }
 }
 
-pub fn show_about(hotkey: &str) {
+pub fn show_about() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str("دیکتور"));
     alert.setInformativeText(&NSString::from_str(&format!(
-        "نسخهٔ {}\nتبدیل گفتار فارسی به متن، کاملاً آفلاین.\nبرای دیکته، {hotkey} را بزنید.\nبرنامهٔ اصلی: Mikhail Sokolskii و TinyASR Desktop (sefga)\nسازگارسازی فارسی: Nassami1\nموتور گفتار: dkaraush/tinyasr\nنسخهٔ مک فارسی: payman21\nمجوز: GPL-3.0-or-later\n{}",
+        "نسخهٔ {}\nتبدیل گفتار فارسی به متن، کاملاً آفلاین.\nاز منوی دیکتور دیکته را شروع و متوقف کنید.\nبرنامهٔ اصلی: Mikhail Sokolskii و TinyASR Desktop (sefga)\nسازگارسازی فارسی: Nassami1\nموتور گفتار: dkaraush/tinyasr\nنسخهٔ مک فارسی: payman21\nمجوز: GPL-3.0-or-later\n{}",
         crate::update::current_version(),
         crate::update::REPO_URL
     )));

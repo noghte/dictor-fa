@@ -11,7 +11,7 @@ pub use macos::import::{ImportAction, ImportWindow};
 #[cfg(target_os = "macos")]
 pub use macos::overlay::{OverlayModel, OverlayPhase, OverlayWindow};
 #[cfg(target_os = "macos")]
-pub use macos::settings::{HOTKEY_CAPTURE_RX, SettingsAction, SettingsWindow};
+pub use macos::settings::{SettingsAction, SettingsWindow};
 #[cfg(target_os = "macos")]
 pub use macos::tray::{TrayAction, TrayController};
 

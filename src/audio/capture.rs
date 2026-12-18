@@ -143,6 +143,7 @@ impl AudioCaptureHandle {
                         outcome.xruns, outcome.lost_frames, outcome.failure.is_some()
                     ));
                 }
+                #[cfg(target_os = "windows")]
                 if let Some(recording) = recording
                     && recording.has_audio()
                     && let Some(warning) = outcome.warning()
@@ -224,7 +225,8 @@ fn run_capture(
         return Err("قالب صدای میکروفون نامعتبر است".into());
     }
     let frames_per_packet = (rate / 50).clamp(1, 8192) as usize;
-    config.buffer_size = BufferSize::Fixed(rate / 8);
+    #[cfg(target_os = "windows")]
+    { config.buffer_size = BufferSize::Fixed(rate / 8); }
 
     let (stream, packets) = open_stream(&device, config, format, frames_per_packet, status)
         .or_else(|_| {
@@ -242,6 +244,7 @@ fn run_capture(
     // long path, AV lock) must NEVER abort capture — retry once in %TEMP%,
     // then run writerless (ASR still receives audio; checkpoint recovery
     // simply has nothing to recover).
+    #[cfg(target_os = "windows")]
     let mut writer = recording.and_then(|rec| {
         match RecordingWriter::create(rec) {
             Ok(w) => Some(w),
@@ -266,10 +269,21 @@ fn run_capture(
             }
         }
     });
+    #[cfg(target_os = "macos")]
+    let mut writer = recording.map(RecordingWriter);
+    #[cfg(target_os = "windows")]
     let mut writer_failed_logged = false;
     let mut resampler = Resampler16k::new(rate);
+    #[cfg(target_os = "macos")]
+    let mut received_signal = false;
     let mut consume = |packet: &[f32], writer: &mut Option<RecordingWriter>| {
         let (samples, level) = resampler.push(packet, 1);
+        #[cfg(target_os = "macos")]
+        if let Some(w) = writer.as_mut() {
+            received_signal |= level > 0.0;
+            w.push(&samples);
+        }
+        #[cfg(target_os = "windows")]
         if let Some(w) = writer.as_mut()
             && let Err(error) = w.append(&samples)
         {
@@ -333,6 +347,14 @@ fn run_capture(
     for packet in packets.ready.try_iter() {
         consume(&packet, &mut writer);
     }
+    #[cfg(target_os = "macos")]
+    if let Some(w) = writer.as_mut() {
+        w.push(&resampler.finish());
+        if result.is_ok() && !received_signal && status.started.load(Ordering::Acquire) {
+            return Err("ورودی صدا صفر است. میکروفون و مجوز آن را بررسی کنید.".into());
+        }
+    }
+    #[cfg(target_os = "windows")]
     if let Some(w) = writer.as_mut()
         && let Err(error) = w.append(&resampler.finish())
     {
@@ -343,6 +365,7 @@ fn run_capture(
             format!("WAV final append failed (continuing): {error}"),
         );
     }
+    #[cfg(target_os = "windows")]
     if let Some(writer) = writer
         && let Err(error) = writer.finish()
     {

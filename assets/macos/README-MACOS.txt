@@ -36,9 +36,8 @@
 
 Шаг 3. Выдайте права для диктовки
 ----------------------------------
-После первого запуска разрешите приложению доступ:
-  - Микрофон (для распознавания речи);
-  - Универсальный доступ / Accessibility (для горячей клавиши Option + Command и Cmd + V).
+Разрешите доступ только к микрофону. Запустите и остановите диктовку
+из меню Dictor, затем вставьте текст с помощью Command-V.
 
 
 ------------------------------------------------------------------------
@@ -55,4 +54,5 @@ How to install and open Dictor on macOS (English)
      "Open Anyway".
    - Terminal option (fastest): run
        xattr -dr com.apple.quarantine /Applications/Dictor.app
-3. Grant Microphone and Accessibility permissions when prompted.
+3. Allow Microphone access. Start and stop dictation from the menu bar,
+   then paste with Command-V. Accessibility access is unnecessary.

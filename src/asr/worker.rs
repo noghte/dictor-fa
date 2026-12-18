@@ -291,7 +291,7 @@ impl<'m> ActiveSession<'m> {
         }
     }
 
-    fn advance_from_disk(&mut self) -> io::Result<Option<bool>> {
+    fn advance_recording(&mut self) -> io::Result<Option<bool>> {
         let Some(samples) = self.reader.read(&self.recording)? else {
             return Ok(None);
         };
@@ -300,9 +300,13 @@ impl<'m> ActiveSession<'m> {
     }
 
     fn report_read_failure(&self, error: io::Error, emit: &dyn Fn(AsrUiEvent)) {
-        let mut message = format!("ضبط خوانده نشد: {error}");
+        let message = format!("ضبط خوانده نشد: {error}");
+        #[cfg(target_os = "windows")]
+        let mut message = message;
+        #[cfg(target_os = "windows")]
         let partial =
             compose_with_prefix(&self.committed, self.has_committed, &self.open, &self.tail);
+        #[cfg(target_os = "windows")]
         if !partial.is_empty() && self.recording.save_partial(&partial).is_ok() {
             message.push_str(". متن موقت ذخیره شد");
         }
@@ -434,7 +438,7 @@ fn run_dictation_loop(
                     active = None;
                     continue;
                 }
-                match cur.advance_from_disk() {
+                match cur.advance_recording() {
                     Ok(Some(true)) => emit(AsrUiEvent::Partial {
                         session_id: cur.id,
                         text: cur.current_text(),
@@ -477,6 +481,9 @@ fn run_dictation_loop(
                     last_lang: Some(language_mode.start_lang().to_string()),
                     cancel_flag,
                     recording,
+                    #[cfg(target_os = "macos")]
+                    reader: RecordingReader,
+                    #[cfg(target_os = "windows")]
                     reader: RecordingReader::default(),
                 });
             }
@@ -494,7 +501,7 @@ fn run_dictation_loop(
                         emit(AsrUiEvent::Cancelled { session_id });
                         break false;
                     }
-                    match cur.advance_from_disk() {
+                    match cur.advance_recording() {
                         Ok(Some(_)) => cur.checkpoint_draft(false),
                         Ok(None) => break true,
                         Err(error) => {

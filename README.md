@@ -17,9 +17,11 @@ bash dictor-fa/build-mac.sh
 
 <div dir="rtl">
 
-۲. دسترسی‌های میکروفون و «دسترس‌پذیری» (Accessibility) را بدهید.
+۲. فقط دسترسی میکروفون را بدهید. دیکته به دسترسی Accessibility یا System & App Protection Override نیازی ندارد.
 
-۳. در هر کادر متنی، کلیدهای Option و Command سمت چپ را نگه دارید، صحبت کنید و رها کنید.
+۳. از منوی دیکتور «شروع دیکته» و سپس «پایان دیکته و کپی» را انتخاب کنید. متن را با ⌘V بچسبانید. در پنجرهٔ تنظیمات هم می‌توانید دکمهٔ «نگه دارید و صحبت کنید» را نگه دارید و پس از رها کردن، «کپی» را بزنید.
+
+صدا و تاریخچهٔ دیکته روی دیسک ذخیره نمی‌شوند. متن کپی‌شده در کلیپ‌بورد می‌ماند.
 
 اگر فایل dmg را از بخش Releases دریافت کرده‌اید، برنامه با حساب توسعه‌دهندهٔ اپل امضا نشده است. بار اول در System Settings → Privacy & Security گزینهٔ Open Anyway را بزنید.
 
@@ -37,8 +39,10 @@ bash dictor-fa/build-mac.sh
 Offline Persian dictation for Apple Silicon Macs, with a Persian right-to-left interface.
 
 1. Run the two commands above in Terminal. The script installs Apple's Command Line Tools and Rust if they are missing.
-2. Allow Microphone and Accessibility access.
-3. In any text field, hold the left Option and left Command keys, speak, then release.
+2. Allow Microphone access. Dictation works without Accessibility or System & App Protection Override.
+3. Choose **شروع دیکته** in the menu bar, speak, then choose **پایان دیکته و کپی**. Paste with Command-V. Alternatively, hold **نگه دارید و صحبت کنید** in Settings, release it, then click **کپی**.
+
+This build keeps live dictation audio in memory and saves no transcript history. Copied text stays on the clipboard. If the input meter stays flat, check microphone permission and select a different input in Settings.
 
 A downloaded `.dmg` is not notarized by Apple: on first launch, choose **Open Anyway** in System Settings → Privacy & Security.
 

@@ -11,28 +11,20 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 
-use crate::clipboard::paste::copy_text_to_clipboard;
-use crate::storage::history::HistoryItem;
 use crate::ui::icon::{IconState, create_macos_status_image, create_macos_status_image_with_badge};
 use crate::update::UpdateStatus;
 
 const CMD_OPEN_SETTINGS: isize = 1001;
-const CMD_TOGGLE_PAUSE: isize = 1002;
+const CMD_DICTATE: isize = 1002;
 const CMD_EXIT: isize = 1003;
-const CMD_OPEN_RECORDINGS: isize = 1004;
-const CMD_RECOVER_RECORDING: isize = 1005;
 const CMD_IMPORT_AUDIO: isize = 1006;
 const CMD_TRIGGER_UPDATE: isize = 1007;
 const CMD_PILL_TEST: isize = 1008;
 const CMD_ABOUT: isize = 1009;
-const CMD_HISTORY_BASE: isize = 2000;
 
 pub enum TrayAction {
     OpenSettings,
-    TogglePause,
-    CopyHistory(usize),
-    OpenRecordings,
-    RecoverRecording,
+    ToggleDictation,
     ImportAudio,
     TriggerUpdate,
     ShowPillTest,
@@ -41,8 +33,7 @@ pub enum TrayAction {
 }
 
 struct TrayShared {
-    paused: bool,
-    history: Vec<HistoryItem>,
+    listening: bool,
     update_status: UpdateStatus,
     action_tx: Sender<TrayAction>,
     wake: crate::ui::macos::WakeHandle,
@@ -77,19 +68,10 @@ define_class!(
                 CMD_TRIGGER_UPDATE => Some(TrayAction::TriggerUpdate),
                 CMD_OPEN_SETTINGS => Some(TrayAction::OpenSettings),
                 CMD_IMPORT_AUDIO => Some(TrayAction::ImportAudio),
-                CMD_OPEN_RECORDINGS => Some(TrayAction::OpenRecordings),
-                CMD_RECOVER_RECORDING => Some(TrayAction::RecoverRecording),
-                CMD_TOGGLE_PAUSE => Some(TrayAction::TogglePause),
+                CMD_DICTATE => Some(TrayAction::ToggleDictation),
                 CMD_EXIT => Some(TrayAction::Exit),
                 CMD_PILL_TEST => Some(TrayAction::ShowPillTest),
                 CMD_ABOUT => Some(TrayAction::About),
-                t if t >= CMD_HISTORY_BASE => {
-                    let idx = (t - CMD_HISTORY_BASE) as usize;
-                    if let Some(item) = shared.history.get(idx) {
-                        let _ = copy_text_to_clipboard(&item.text);
-                    }
-                    Some(TrayAction::CopyHistory(idx))
-                }
                 _ => None,
             };
             if let Some(act) = action {
@@ -104,17 +86,6 @@ impl DictorMenuTarget {
     fn new(shared: Rc<RefCell<TrayShared>>, mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(MenuTargetIvars { shared });
         unsafe { msg_send![super(this), init] }
-    }
-}
-
-fn truncate_preview(s: &str, max_chars: usize) -> String {
-    let clean = s.replace(['\r', '\n'], " ");
-    let mut chars = clean.chars();
-    let collected: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{collected}...")
-    } else {
-        collected
     }
 }
 
@@ -171,6 +142,8 @@ fn rebuild_menu(
         menu.addItem(&NSMenuItem::separatorItem(mtm));
     }
 
+    let label = if shared.listening { "پایان دیکته و کپی" } else { "شروع دیکته" };
+    add_item(menu, label, CMD_DICTATE, target, true, false, mtm);
     add_item(
         menu,
         "تنظیمات…",
@@ -190,75 +163,6 @@ fn rebuild_menu(
         mtm,
     );
 
-    let sub_title = NSString::from_str("عبارت‌های اخیر (برای کپی)");
-    let empty = NSString::from_str("");
-    let history_root = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            NSMenuItem::alloc(mtm),
-            &sub_title,
-            None,
-            &empty,
-        )
-    };
-    let sub_menu = NSMenu::new(mtm);
-    sub_menu.setAutoenablesItems(false);
-    sub_menu.setUserInterfaceLayoutDirection(NSUserInterfaceLayoutDirection::RightToLeft);
-    if shared.history.is_empty() {
-        let placeholder_title = NSString::from_str("(هنوز خالی است)");
-        let placeholder = unsafe {
-            NSMenuItem::initWithTitle_action_keyEquivalent(
-                NSMenuItem::alloc(mtm),
-                &placeholder_title,
-                None,
-                &empty,
-            )
-        };
-        placeholder.setEnabled(false);
-        sub_menu.addItem(&placeholder);
-    } else {
-        for (idx, entry) in shared.history.iter().enumerate().take(10) {
-            let preview = truncate_preview(&entry.text, 52);
-            add_item(
-                &sub_menu,
-                &preview,
-                CMD_HISTORY_BASE + idx as isize,
-                target,
-                true,
-                false,
-                mtm,
-            );
-        }
-    }
-    history_root.setSubmenu(Some(&sub_menu));
-    menu.addItem(&history_root);
-
-    add_item(
-        menu,
-        "باز کردن پوشهٔ ضبط‌ها",
-        CMD_OPEN_RECORDINGS,
-        target,
-        true,
-        false,
-        mtm,
-    );
-    add_item(
-        menu,
-        "رونویسی آخرین ضبط ناتمام",
-        CMD_RECOVER_RECORDING,
-        target,
-        true,
-        false,
-        mtm,
-    );
-    add_item(
-        menu,
-        "توقف موقت کلید میانبر",
-        CMD_TOGGLE_PAUSE,
-        target,
-        true,
-        shared.paused,
-        mtm,
-    );
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_item(menu, "آزمایش نشانگر شناور", CMD_PILL_TEST, target, true, false, mtm);
     add_item(menu, "دربارهٔ دیکتور", CMD_ABOUT, target, true, false, mtm);
@@ -298,8 +202,7 @@ impl TrayController {
         }
 
         let shared = Rc::new(RefCell::new(TrayShared {
-            paused: false,
-            history: Vec::new(),
+            listening: false,
             update_status: UpdateStatus::Idle,
             action_tx,
             wake,
@@ -325,12 +228,12 @@ impl TrayController {
         })
     }
 
-    pub fn set_state(&mut self, state: IconState, hotkey_label: &str) {
+    pub fn set_state(&mut self, state: IconState, _hotkey_label: &str) {
         self.current_state = state;
-        let paused = state == IconState::Paused;
+        let listening = state == IconState::Listening;
         let has_badge = {
             let mut sh = self.shared.borrow_mut();
-            sh.paused = paused;
+            sh.listening = listening;
             sh.update_status.has_tray_badge()
         };
         let (image, tip) = match state {
@@ -342,7 +245,7 @@ impl TrayController {
                     };
                     (&self.icon_idle_update, tip)
                 } else {
-                    (&self.icon_idle, format!("دیکتور — {hotkey_label} را بزنید"))
+                    (&self.icon_idle, "دیکتور — آمادهٔ دیکته".to_string())
                 }
             }
             IconState::Listening => (&self.icon_listening, "دیکتور — در حال ضبط…".to_string()),
@@ -360,9 +263,6 @@ impl TrayController {
         self.set_state(self.current_state, hotkey_label);
     }
 
-    pub fn set_history(&mut self, items: &[HistoryItem]) {
-        self.shared.borrow_mut().history = items.to_vec();
-    }
 }
 
 impl Drop for TrayController {

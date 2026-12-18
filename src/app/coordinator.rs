@@ -14,8 +14,17 @@ use crate::asr::engine::AsrEngine;
 use crate::asr::worker::{AsrCommand, AsrUiEvent, AsrWorkerHandle};
 use crate::audio::capture::{AudioCaptureHandle, CaptureOutcome};
 use crate::audio::chime;
+#[cfg(target_os = "macos")]
+use crate::clipboard::paste::{WindowTarget, copy_text_to_clipboard};
+#[cfg(target_os = "windows")]
+use crate::ui::HOTKEY_CAPTURE_RX;
+#[cfg(target_os = "windows")]
+use crate::storage::recordings;
+#[cfg(target_os = "windows")]
 use crate::clipboard::paste::{PasteOutcome, WindowTarget, current_target, paste_text_and_restore};
+#[cfg(target_os = "windows")]
 use crate::hotkey::PlatformKeyboardHook;
+#[cfg(target_os = "windows")]
 use crate::hotkey::state::HotkeyCommand;
 use crate::storage::autostart::sync_autostart;
 use crate::storage::config::UserConfig;
@@ -23,10 +32,10 @@ use crate::storage::draft::DraftSession;
 use crate::storage::history::HistoryStore;
 use crate::storage::logger::{LogLevel, log_event};
 use crate::storage::paths;
-use crate::storage::recordings::{self, Recording};
+use crate::storage::recordings::Recording;
 use crate::ui::icon::IconState;
 use crate::ui::{
-    HOTKEY_CAPTURE_RX, ImportAction, ImportWindow, OverlayModel, OverlayPhase, OverlayWindow,
+    ImportAction, ImportWindow, OverlayModel, OverlayPhase, OverlayWindow,
     SettingsAction, SettingsWindow, TrayAction, TrayController,
 };
 use crate::update::apply::{ApplyLaunchOutcome, prepare_and_launch_apply};
@@ -81,6 +90,7 @@ fn spawn_wake_bridge<T: Send + 'static>(
 }
 
 enum InternalEvent {
+    #[cfg(target_os = "windows")]
     Hotkey(HotkeyCommand),
     Asr(AsrUiEvent),
     Settings(SettingsAction),
@@ -88,6 +98,7 @@ enum InternalEvent {
     Update(UpdateUiEvent),
     #[cfg(target_os = "macos")]
     Tray(TrayAction),
+    #[cfg(target_os = "windows")]
     PasteFinished {
         session_id: u64,
         outcome: PasteOutcome,
@@ -105,6 +116,7 @@ enum DictationState {
     Recognizing {
         paste_target: Option<WindowTarget>,
     },
+    #[cfg(target_os = "windows")]
     Pasting,
 }
 
@@ -135,9 +147,11 @@ pub(crate) struct AppCoordinator {
     hwnd: windows::Win32::Foundation::HWND,
     #[cfg(target_os = "macos")]
     mtm: objc2::MainThreadMarker,
+    #[cfg(target_os = "windows")]
     wake: WakeHandle,
 
     config: UserConfig,
+    #[cfg(target_os = "windows")]
     history: HistoryStore,
     paused: bool,
 
@@ -146,14 +160,17 @@ pub(crate) struct AppCoordinator {
     settings: SettingsWindow,
     import: ImportWindow,
     import_cancel: Option<Arc<AtomicBool>>,
+    #[cfg(target_os = "windows")]
     _hook: PlatformKeyboardHook,
 
     asr: AsrWorkerHandle,
     updater: UpdateHandle,
     active_audio: Option<AudioCaptureHandle>,
     mic_test_audio: Option<AudioCaptureHandle>,
+    #[cfg(target_os = "windows")]
     paste_worker: Option<thread::JoinHandle<()>>,
 
+    #[cfg(target_os = "windows")]
     event_tx: Sender<InternalEvent>,
     event_rx: Receiver<InternalEvent>,
 
@@ -190,9 +207,11 @@ impl AppCoordinator {
         {
             config.language_mode = crate::storage::config::LanguageMode::Fa;
             config.auto_check_updates = false;
+            config.persist_history = false;
         }
         // Task §3: log the loaded binding so a silent mismatch (RCtrl vs
         // RCtrl+VK vs Ctrl+Win) is visible instead of a dead background trigger.
+        #[cfg(target_os = "windows")]
         log_event(
             LogLevel::Info,
             "hotkey",
@@ -246,19 +265,9 @@ impl AppCoordinator {
         engine: AsrEngine,
         mtm: objc2::MainThreadMarker,
     ) -> Result<Self, String> {
-        let (config, history, draft_path, recovered_draft) = Self::init_storage();
+        let (config, _, draft_path, recovered_draft) = Self::init_storage();
         let (event_tx, event_rx) = unbounded::<InternalEvent>();
         let wake = WakeHandle;
-
-        let (hk_tx, hk_rx) = unbounded::<HotkeyCommand>();
-        spawn_wake_bridge("hk-bridge", hk_rx, event_tx.clone(), wake, InternalEvent::Hotkey)?;
-
-        let hook = PlatformKeyboardHook::install(
-            config.hotkey.clone(),
-            config.trigger_mode,
-            config.hold_threshold_ms,
-            hk_tx,
-        )?;
 
         let ev_tx_asr = event_tx.clone();
         let asr = AsrWorkerHandle::spawn(
@@ -289,7 +298,6 @@ impl AppCoordinator {
 
         let mut tray = TrayController::install(tray_tx, wake, mtm)?;
         tray.set_state(IconState::Idle, &config.hotkey.display_label());
-        tray.set_history(&history.items);
 
         let overlay = OverlayWindow::create(mtm)?;
         let settings = SettingsWindow::create(config.clone(), set_tx, wake, mtm)?;
@@ -305,26 +313,21 @@ impl AppCoordinator {
 
         Ok(Self {
             mtm,
-            wake,
             overlay_model: OverlayModel {
                 show_live_text: config.show_live_text,
                 ..Default::default()
             },
             config,
-            history,
             paused: false,
             tray,
             overlay,
             settings,
             import,
             import_cancel: None,
-            _hook: hook,
             asr,
             updater,
             active_audio: None,
             mic_test_audio: None,
-            paste_worker: None,
-            event_tx,
             event_rx,
             active_session_id: 0,
             active_cancel_flag: None,
@@ -351,12 +354,7 @@ impl AppCoordinator {
                 "Draft restored to tray history.".into(),
             ));
         }
-        #[cfg(target_os = "macos")]
-        let needs_ax = !crate::hotkey::macos_tap::MacosEventTap::is_trusted_cached();
-        #[cfg(not(target_os = "macos"))]
-        let needs_ax = false;
-
-        if !self.config.first_run_completed || needs_ax {
+        if !self.config.first_run_completed {
             self.settings.show(&self.config);
         }
 
@@ -389,17 +387,15 @@ impl AppCoordinator {
     }
 
     #[cfg(target_os = "macos")]
-    pub(crate) fn on_tick_macos(&mut self, check_ax: bool) {
+    pub(crate) fn on_tick_macos(&mut self) {
         self.on_ui_tick();
-        if check_ax && self.settings.is_visible() {
-            self.settings.refresh_accessibility_status();
-        }
         self.sync_macos_dock();
     }
 
     fn on_ui_tick(&mut self) {
         self.drain_events();
         self.drain_audio();
+        #[cfg(target_os = "windows")]
         if let Ok(mut rx_guard) = HOTKEY_CAPTURE_RX.try_lock()
             && rx_guard.is_some()
         {
@@ -446,6 +442,7 @@ impl AppCoordinator {
     fn drain_events(&mut self) {
         while let Ok(ev) = self.event_rx.try_recv() {
             match ev {
+                #[cfg(target_os = "windows")]
                 InternalEvent::Hotkey(cmd) => self.on_hotkey_command(cmd),
                 InternalEvent::Asr(asrev) => self.on_asr_event(asrev),
                 InternalEvent::Settings(sact) => self.on_settings_action(sact),
@@ -453,6 +450,7 @@ impl AppCoordinator {
                 InternalEvent::Update(uev) => self.on_update_event(uev),
                 #[cfg(target_os = "macos")]
                 InternalEvent::Tray(act) => self.on_tray_action(act),
+                #[cfg(target_os = "windows")]
                 InternalEvent::PasteFinished {
                     session_id,
                     outcome,
@@ -465,9 +463,26 @@ impl AppCoordinator {
         match act {
             TrayAction::OpenSettings => self.settings.show(&self.config),
             TrayAction::ImportAudio => self.import.show(self.config.language_mode),
+            #[cfg(target_os = "macos")]
+            TrayAction::ToggleDictation => match self.state {
+                DictationState::Idle => {
+                    self.stop_mic_test();
+                    self.box_session = false;
+                    self.start_dictation();
+                }
+                DictationState::Capturing => {
+                    self.stop_capture(None, false);
+                    chime::play_stop(self.config.sound_cues);
+                }
+                _ => {}
+            },
+            #[cfg(target_os = "windows")]
             TrayAction::TogglePause => self.toggle_pause(),
+            #[cfg(target_os = "windows")]
             TrayAction::CopyHistory(_) => {}
+            #[cfg(target_os = "windows")]
             TrayAction::OpenRecordings => self.open_recordings(),
+            #[cfg(target_os = "windows")]
             TrayAction::RecoverRecording => self.recover_recording(),
             TrayAction::TriggerUpdate => {
                 if let Some(target) = self.update_status.available_target().cloned()
@@ -481,7 +496,7 @@ impl AppCoordinator {
             TrayAction::ShowPillTest => self.show_pill_test(),
             TrayAction::About => {
                 #[cfg(target_os = "macos")]
-                crate::ui::macos::show_about(&self.config.hotkey.display_label());
+                crate::ui::macos::show_about();
                 #[cfg(target_os = "windows")]
                 {
                     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
@@ -541,9 +556,15 @@ impl AppCoordinator {
         if let Some(capture) = self.active_audio.as_ref() {
             if self.state == DictationState::Capturing {
                 self.overlay_model.level_rms = capture.level();
+                #[cfg(target_os = "macos")]
+                self.settings.set_mic_level(self.overlay_model.level_rms);
                 if self.overlay_model.phase == OverlayPhase::Starting && capture.has_started() {
                     self.capture_started_at = Some(Instant::now());
                     self.overlay_model.phase = OverlayPhase::Listening;
+                    #[cfg(target_os = "macos")]
+                    if self.box_session {
+                        self.settings.set_dictate_status("در حال شنیدن… برای پایان دکمه را رها کنید.");
+                    }
                     chime::play_start(self.config.sound_cues);
                 }
             }
@@ -551,18 +572,22 @@ impl AppCoordinator {
                 self.on_capture_finished(outcome);
             }
         }
+        #[cfg(target_os = "macos")]
+        let hands_free = true;
+        #[cfg(target_os = "windows")]
+        let hands_free = PlatformKeyboardHook::is_hands_free();
         if self.state == DictationState::Capturing
             && self
                 .capture_started_at
                 .is_some_and(|start| start.elapsed() >= HANDS_FREE_LIMIT)
-            && PlatformKeyboardHook::is_hands_free()
+            && hands_free
         {
             log_event(
                 LogLevel::Info,
                 "audio",
                 "Hands-free capture reached the 15 minute limit",
             );
-            self.session_status = Some(OverlayPhase::Notice("۱۵ دقیقه ضبط ذخیره شد.".into()));
+            self.session_status = Some(OverlayPhase::Notice("ضبط پس از ۱۵ دقیقه پایان یافت.".into()));
             self.stop_capture(self.original_target(), false);
             chime::play_stop(self.config.sound_cues);
         }
@@ -589,11 +614,7 @@ impl AppCoordinator {
             .set_state(icon, &self.config.hotkey.display_label());
     }
 
-    fn sync_tray_history(&mut self) {
-        #[cfg(target_os = "macos")]
-        self.tray.set_history(&self.history.items);
-    }
-
+    #[cfg(target_os = "windows")]
     fn toggle_pause(&mut self) {
         self.paused = !self.paused;
         PlatformKeyboardHook::set_paused(self.paused);
@@ -612,6 +633,8 @@ impl AppCoordinator {
         log_event(LogLevel::Info, "dictate-box", "hold started (button)");
         self.stop_mic_test();
         self.box_session = true;
+        #[cfg(target_os = "macos")]
+        self.settings.set_dictate_status("در حال اتصال به میکروفون…");
         self.start_dictation();
         // Box mode never pastes into another app: drop the capture target.
         self.capture_target = None;
@@ -626,6 +649,7 @@ impl AppCoordinator {
         }
     }
 
+    #[cfg(target_os = "windows")]
     fn on_hotkey_command(&mut self, cmd: HotkeyCommand) {
         match cmd {
             HotkeyCommand::StartRecording if !self.paused && self.state == DictationState::Idle => {
@@ -661,43 +685,50 @@ impl AppCoordinator {
     }
 
     fn start_dictation(&mut self) {
-        // %TEMP% fallback (task §6): storage trouble must not abort dictation.
-        let (folder, used_temp_fallback) = recordings::folder_with_fallback();
-        if used_temp_fallback {
-            log_event(
-                LogLevel::Warn,
-                "recordings",
-                format!(
-                    "Recordings folder unavailable; using TEMP {}",
-                    folder.display()
-                ),
-            );
-            if self.box_session {
-                self.settings.set_dictate_status(&format!(
-                    "پوشهٔ ضبط‌ها در دسترس نیست؛ استفاده از {}",
-                    folder.display()
-                ));
+        #[cfg(target_os = "macos")]
+        let recording = Recording::in_memory();
+        #[cfg(target_os = "windows")]
+        let recording = {
+            // %TEMP% fallback (task §6): storage trouble must not abort dictation.
+            let (folder, used_temp_fallback) = recordings::folder_with_fallback();
+            if used_temp_fallback {
+                log_event(
+                    LogLevel::Warn,
+                    "recordings",
+                    format!(
+                        "Recordings folder unavailable; using TEMP {}",
+                        folder.display()
+                    ),
+                );
+                if self.box_session {
+                    self.settings.set_dictate_status(&format!(
+                        "پوشهٔ ضبط‌ها در دسترس نیست؛ استفاده از {}",
+                        folder.display()
+                    ));
+                }
             }
-        }
-        let result = Ok::<_, String>(folder).and_then(|folder| {
-            let recording = Recording::new(&folder);
-            let audio = AudioCaptureHandle::start(
-                self.config.input_device_id.clone(),
-                Some(recording.clone()),
-            )?;
-            Ok((recording, audio))
-        });
-        let (recording, audio) = match result {
-            Ok(session) => session,
+            Recording::new(&folder)
+        };
+        let audio = match AudioCaptureHandle::start(
+            self.config.input_device_id.clone(),
+            Some(recording.clone()),
+        ) {
+            Ok(audio) => audio,
             Err(error) => {
+                #[cfg(target_os = "windows")]
                 PlatformKeyboardHook::abort_recording();
+                if self.box_session {
+                    self.settings.set_dictate_status(&error);
+                    self.box_session = false;
+                }
                 self.show_status(OverlayPhase::Error(error));
                 return;
             }
         };
         self.active_audio = Some(audio);
         self.capture_started_at = None;
-        self.capture_target = current_target();
+        #[cfg(target_os = "windows")]
+        { self.capture_target = current_target(); }
         self.begin_asr(recording);
         self.state = DictationState::Capturing;
         self.set_tray_state();
@@ -723,6 +754,7 @@ impl AppCoordinator {
             cancelled,
             paste_target,
         };
+        #[cfg(target_os = "windows")]
         PlatformKeyboardHook::hold_finalization();
         if let Some(capture) = self.active_audio.as_mut() {
             capture.request_stop();
@@ -738,7 +770,11 @@ impl AppCoordinator {
     }
 
     fn cancel_dictation(&mut self) {
-        if matches!(self.state, DictationState::Idle | DictationState::Pasting) {
+        if self.state == DictationState::Idle {
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        if self.state == DictationState::Pasting {
             return;
         }
         if let Some(flag) = self.active_cancel_flag.take() {
@@ -757,6 +793,13 @@ impl AppCoordinator {
 
     fn on_capture_finished(&mut self, outcome: CaptureOutcome) {
         drop(self.active_audio.take());
+        #[cfg(target_os = "macos")]
+        {
+            self.settings.set_mic_test_stopped();
+            if self.box_session {
+                self.settings.set_dictate_status("در حال تبدیل گفتار به متن…");
+            }
+        }
         let (cancelled, target) = match self.state {
             DictationState::Capturing => (false, self.original_target()),
             DictationState::Stopping {
@@ -766,8 +809,11 @@ impl AppCoordinator {
             _ => return,
         };
         if self.session_status.is_none()
-            && let Some(mut warning) = outcome.warning()
+            && let Some(warning) = outcome.warning()
         {
+            #[cfg(target_os = "windows")]
+            let mut warning = warning;
+            #[cfg(target_os = "windows")]
             if self
                 .active_recording
                 .as_ref()
@@ -790,6 +836,12 @@ impl AppCoordinator {
         self.begin_finalization(paste_target);
     }
 
+    #[cfg(target_os = "macos")]
+    fn original_target(&self) -> Option<WindowTarget> {
+        None
+    }
+
+    #[cfg(target_os = "windows")]
     fn original_target(&self) -> Option<WindowTarget> {
         self.capture_target
             .filter(|&target| current_target() == Some(target))
@@ -797,6 +849,7 @@ impl AppCoordinator {
 
     fn begin_finalization(&mut self, paste_target: Option<WindowTarget>) {
         self.state = DictationState::Recognizing { paste_target };
+        #[cfg(target_os = "windows")]
         PlatformKeyboardHook::hold_finalization();
         self.set_tray_state();
         self.overlay_model.phase = OverlayPhase::Finalizing;
@@ -807,6 +860,7 @@ impl AppCoordinator {
         });
     }
 
+    #[cfg(target_os = "windows")]
     fn recover_recording(&mut self) {
         if self.state != DictationState::Idle {
             return;
@@ -827,6 +881,7 @@ impl AppCoordinator {
         }
     }
 
+    #[cfg(target_os = "windows")]
     fn open_recordings(&mut self) {
         let path = recordings::folder().and_then(|folder| {
             fs::create_dir_all(&folder)?;
@@ -908,9 +963,13 @@ impl AppCoordinator {
                 let DictationState::Recognizing { paste_target } = self.state else {
                     return;
                 };
+                #[cfg(target_os = "macos")]
+                let _ = (language, paste_target);
+                #[cfg(target_os = "windows")]
                 let transcript_saved = self.active_recording.as_ref().is_some_and(|recording| {
                     recording.has_audio() && recording.save_text(&text).is_ok()
                 });
+                #[cfg(target_os = "windows")]
                 if !transcript_saved && !text.trim().is_empty() {
                     self.session_status = Some(OverlayPhase::Error(
                         "فایل متن نوشته نشد. می‌توان فایل WAV را دوباره رونویسی کرد.".into(),
@@ -928,20 +987,26 @@ impl AppCoordinator {
                         ));
                     }
                     if self.box_session {
-                        self.settings.set_dictate_status("صدایی شنیده نشد؛ دوباره تلاش کنید");
+                        let message = match &self.session_status {
+                            Some(OverlayPhase::Error(error)) => error.as_str(),
+                            _ => "صدایی شنیده نشد؛ دوباره تلاش کنید",
+                        };
+                        self.settings.set_dictate_status(message);
                     }
                     self.end_session();
                     return;
                 }
-                self.history.push_phrase(&text, language);
-                self.sync_tray_history();
-                let history_saved =
-                    !self.config.persist_history || self.history.save_default_location().is_ok();
-                if transcript_saved
-                    && history_saved
-                    && let Some(path) = &self.draft_path
+                #[cfg(target_os = "windows")]
                 {
-                    let _ = DraftSession::clear(path);
+                    self.history.push_phrase(&text, language);
+                    let history_saved =
+                        !self.config.persist_history || self.history.save_default_location().is_ok();
+                    if transcript_saved
+                        && history_saved
+                        && let Some(path) = &self.draft_path
+                    {
+                        let _ = DraftSession::clear(path);
+                    }
                 }
 
                 // DICTATE NOW box: final text goes to the box, never pasted.
@@ -951,32 +1016,47 @@ impl AppCoordinator {
                     return;
                 }
 
-                let Some(target) = paste_target else {
+                #[cfg(target_os = "macos")]
+                {
+                    self.settings.set_dictate_final(&text);
+                    if let Err(error) = copy_text_to_clipboard(&text) {
+                        self.session_status = Some(OverlayPhase::Error(error));
+                    } else if self.session_status.is_none() {
+                        self.session_status = Some(OverlayPhase::Notice(
+                            "متن کپی شد. با ⌘V بچسبانید.".into(),
+                        ));
+                    }
                     self.end_session();
-                    return;
-                };
-                // Keep the "Writing..." pill visible through the paste; it
-                // auto-hides 600ms after commit (see on_paste_finished).
-                self.overlay_model.phase = OverlayPhase::Finalizing;
-                self.overlay.update(self.overlay_model.clone());
-                self.state = DictationState::Pasting;
-                let tx = self.event_tx.clone();
-                let wake = self.wake;
-                match thread::Builder::new()
-                    .name("clipboard-paste".into())
-                    .spawn(move || {
-                        let outcome = paste_text_and_restore(&text, target);
-                        let _ = tx.send(InternalEvent::PasteFinished {
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    let Some(target) = paste_target else {
+                        self.end_session();
+                        return;
+                    };
+                    // Keep the "Writing..." pill visible through the paste; it
+                    // auto-hides 600ms after commit (see on_paste_finished).
+                    self.overlay_model.phase = OverlayPhase::Finalizing;
+                    self.overlay.update(self.overlay_model.clone());
+                    self.state = DictationState::Pasting;
+                    let tx = self.event_tx.clone();
+                    let wake = self.wake;
+                    match thread::Builder::new()
+                        .name("clipboard-paste".into())
+                        .spawn(move || {
+                            let outcome = paste_text_and_restore(&text, target);
+                            let _ = tx.send(InternalEvent::PasteFinished {
+                                session_id,
+                                outcome,
+                            });
+                            wake.post();
+                        }) {
+                        Ok(worker) => self.paste_worker = Some(worker),
+                        Err(error) => self.on_paste_finished(
                             session_id,
-                            outcome,
-                        });
-                        wake.post();
-                    }) {
-                    Ok(worker) => self.paste_worker = Some(worker),
-                    Err(error) => self.on_paste_finished(
-                        session_id,
-                        PasteOutcome::ClipboardLocked(error.to_string()),
-                    ),
+                            PasteOutcome::ClipboardLocked(error.to_string()),
+                        ),
+                    }
                 }
             }
             AsrUiEvent::Failed { session_id, error } if session_id == self.active_session_id => {
@@ -984,8 +1064,10 @@ impl AppCoordinator {
                 if self.box_session {
                     self.settings.set_dictate_status(&format!("خطا: {error}"));
                 }
-                let status =
-                    OverlayPhase::Error(format!("{error}. صدا در پوشهٔ ضبط‌ها ذخیره شد."));
+                #[cfg(target_os = "macos")]
+                let status = OverlayPhase::Error(error);
+                #[cfg(target_os = "windows")]
+                let status = OverlayPhase::Error(format!("{error}. صدا در پوشهٔ ضبط‌ها ذخیره شد."));
                 self.session_status = Some(status.clone());
                 if self.active_audio.is_none() {
                     self.end_session();
@@ -997,6 +1079,7 @@ impl AppCoordinator {
         }
     }
 
+    #[cfg(target_os = "windows")]
     fn on_paste_finished(&mut self, session_id: u64, outcome: PasteOutcome) {
         if session_id != self.active_session_id {
             return;
@@ -1033,6 +1116,7 @@ impl AppCoordinator {
         self.capture_target = None;
         self.state = DictationState::Idle;
         self.set_tray_state();
+        #[cfg(target_os = "windows")]
         PlatformKeyboardHook::mark_finalization_done();
         // On the success path the pill stays up briefly (success_hide_at);
         // end_session only hides immediately when an error status follows.
@@ -1045,6 +1129,7 @@ impl AppCoordinator {
         self.try_apply_pending_update();
     }
 
+    #[cfg(target_os = "windows")]
     fn join_paste_worker(&mut self) {
         if let Some(worker) = self.paste_worker.take() {
             let _ = worker.join();
@@ -1090,6 +1175,7 @@ impl AppCoordinator {
                     self.config.last_update_check_unix_ms.max(prev_last_check);
                 let _ = self.config.save_default_location();
 
+                #[cfg(target_os = "windows")]
                 PlatformKeyboardHook::update_config(
                     self.config.hotkey.clone(),
                     self.config.trigger_mode,
@@ -1161,6 +1247,7 @@ impl AppCoordinator {
                 // Minimize must NOT pause the hook (task §2): refresh the
                 // tray tooltip so "armed + hotkey" is visible while hidden,
                 // and assert the state stays Idle (not Paused).
+                #[cfg(target_os = "windows")]
                 log_event(
                     LogLevel::Info,
                     "hotkey",
@@ -1412,6 +1499,7 @@ impl Drop for AppCoordinator {
         if let Some(audio) = self.active_audio.take() {
             audio.wait();
         }
+        #[cfg(target_os = "windows")]
         self.join_paste_worker();
     }
 }
